@@ -183,6 +183,9 @@ private fun ConnectedScreen(
                         },
                         style = MaterialTheme.typography.bodySmall,
                     )
+                    if (state.error != null) {
+                        Text(state.error, color = MaterialTheme.colorScheme.error)
+                    }
                 }
             }
 

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Debug build: permit cleartext HTTP to the LAN server (no TLS by design, demo only).
-     Release stays strict via android:usesCleartextTraffic="false" in the main manifest. -->
+     The main manifest also sets a network_security_config (cleartext permitted); the app
+     additionally enforces LAN-only cleartext at runtime (CompanionViewModel / LanUrl.kt). -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="true" />
 </network-security-config>

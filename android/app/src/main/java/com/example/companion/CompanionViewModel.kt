@@ -17,6 +17,7 @@ import com.example.companion.net.SnapshotSender
 import com.example.companion.net.StoredToken
 import com.example.companion.net.TokenStore
 import com.example.companion.net.buildSignalUrl
+import com.example.companion.net.cleartextAllowed
 import com.example.companion.net.byeJson
 import com.example.companion.pairing.isValidCode
 import com.example.companion.pairing.sanitizeCode
@@ -35,6 +36,9 @@ import org.webrtc.EglBase
 import org.webrtc.PeerConnectionFactory
 import java.time.Duration
 import java.util.concurrent.atomic.AtomicInteger
+
+private const val NON_LAN_HTTP_ERROR =
+    "Сервер должен находиться в локальной сети (LAN): незащищённый HTTP разрешён только к локальным адресам"
 
 data class ActiveSession(val id: String, val mode: String, val state: String)
 
@@ -98,17 +102,29 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         CompanionUiState(
             serverUrl = tokenStore.loadServerUrl() ?: DEFAULT_SERVER_URL,
             deviceId = stored?.deviceId,
-            connectionState = if (stored?.serverUrl != null) ConnectionState.CONNECTING else ConnectionState.DISCONNECTED,
+            connectionState = if (stored?.serverUrl?.let { cleartextAllowed(it) } == true) {
+                ConnectionState.CONNECTING
+            } else {
+                ConnectionState.DISCONNECTED
+            },
         )
     )
     val state: StateFlow<CompanionUiState> = _state.asStateFlow()
 
     init {
-        // Resume the periodic telemetry loop after a restart (stored token + persisted URL).
+        // Resume the periodic telemetry loop after a restart (stored token + persisted URL),
+        // but refuse cleartext HTTP to a non-LAN host.
         val token = stored
         val url = token?.serverUrl
         if (token != null && url != null) {
-            startTelemetry(url, token.deviceToken)
+            if (cleartextAllowed(url)) {
+                startTelemetry(url, token.deviceToken)
+            } else {
+                _state.value = _state.value.copy(
+                    connectionState = ConnectionState.DISCONNECTED,
+                    error = NON_LAN_HTTP_ERROR,
+                )
+            }
         }
     }
 
@@ -126,6 +142,10 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         if (s.pairing) return
         if (!isValidCode(s.code)) {
             _state.value = s.copy(error = "Код должен состоять из 6 цифр")
+            return
+        }
+        if (!cleartextAllowed(s.serverUrl)) {
+            _state.value = s.copy(error = NON_LAN_HTTP_ERROR)
             return
         }
         _state.value = s.copy(pairing = true, error = null)
