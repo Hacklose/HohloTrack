@@ -3,6 +3,7 @@ package com.example.companion
 import com.example.companion.net.ApiResult
 import com.example.companion.net.SnapshotSender
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
@@ -81,6 +82,7 @@ class SnapshotSenderDispatcherTest {
         check(sender.calls.size == callsAfterCancel) { "loop kept posting after cancellation" }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun periodicLoopStopsOnAuthError() = runTest {
         val dispatcher = RecordingDispatcher()
@@ -94,7 +96,10 @@ class SnapshotSenderDispatcherTest {
             onResult = { results += it },
         )
         testScheduler.runCurrent()
-        check(sender.calls == 1) { "expected one POST before stopping, got ${sender.calls}" }
+        // Advance well past several intervals: a `continue` regression would POST again after
+        // the delay, so the loop must have broken immediately on AuthError.
+        testScheduler.advanceTimeBy(5_000)
+        check(sender.calls == 1) { "loop must stop on AuthError, got ${sender.calls} posts" }
         check(results == listOf<ApiResult<Unit>>(ApiResult.AuthError))
         job.cancel()
     }

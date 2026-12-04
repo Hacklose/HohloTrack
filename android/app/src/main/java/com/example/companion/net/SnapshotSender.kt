@@ -2,6 +2,7 @@ package com.example.companion.net
 
 import com.example.companion.DeviceSnapshot
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -14,6 +15,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
+import kotlin.coroutines.EmptyCoroutineContext
 
 private val JSON = "application/json".toMediaType()
 
@@ -61,7 +63,8 @@ open class SnapshotSender(
         snapshot: () -> DeviceSnapshot,
         intervalMs: Long = 30_000L,
         onResult: (ApiResult<Unit>) -> Unit = {},
-    ): Job = scope.launch {
+        handler: CoroutineExceptionHandler? = null,
+    ): Job = scope.launch(handler ?: EmptyCoroutineContext) {
         while (isActive) {
             val result = withContext(dispatcher) { post(token, snapshot()) }
             onResult(result)

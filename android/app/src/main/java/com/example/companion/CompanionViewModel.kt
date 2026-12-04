@@ -102,12 +102,12 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
     private val sessionEpoch = AtomicInteger(0)
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val ioExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+    private val coroutineExceptionHandler = CoroutineExceptionHandler { _, throwable ->
         // Surface unexpected coroutine failures instead of crashing the app.
-        android.util.Log.e("CompanionViewModel", "unexpected IO coroutine failure", throwable)
-        _state.value = _state.value.copy(log = _state.value.log + "io error: ${throwable.message}")
+        android.util.Log.e("CompanionViewModel", "unexpected coroutine failure", throwable)
+        _state.value = _state.value.copy(log = _state.value.log + "coroutine error: ${throwable.message}")
     }
-    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + ioExceptionHandler)
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + coroutineExceptionHandler)
 
     /** Server-accepted end reasons (mirrors server/app/v1/sessions.py END_REASONS). */
     private val endReasons = setOf(
@@ -166,7 +166,7 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
         _state.value = s.copy(pairing = true, error = null)
-        viewModelScope.launch {
+        viewModelScope.launch(coroutineExceptionHandler) {
             val result = withContext(Dispatchers.IO) { apiClient.claim(s.serverUrl, s.code) }
             when (result) {
                 is ApiResult.Success -> {
@@ -193,6 +193,7 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
             scope = viewModelScope,
             token = token,
             snapshot = collector::collect,
+            handler = coroutineExceptionHandler,
             onResult = { result ->
                 when (result) {
                     is ApiResult.AuthError -> onAuthError()
@@ -331,7 +332,7 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
 
         SessionService.start(getApplication(), mode)
 
-        viewModelScope.launch {
+        viewModelScope.launch(coroutineExceptionHandler) {
             val createResult = withContext(Dispatchers.IO) { apiClient.createSession(s.serverUrl, token, mode) }
             if (epoch != sessionEpoch.get()) return@launch
             val id = createResult.failSessionStep("session_create_failed") ?: return@launch

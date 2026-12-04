@@ -3,8 +3,11 @@ package com.example.companion
 import org.junit.Test
 
 class AuthErrorStateTest {
+    // Covers only the pure state transition. The onAuthError() side effects
+    // (tokenStore.clear(), stored = null, telemetryJob?.cancel()) are not covered by pure-JVM
+    // tests — they require a DI/Robolectric refactor beyond this task's scope.
     @Test
-    fun testAuthErrorClearsToken() {
+    fun testClearedForAuthErrorResetsStateToPairing() {
         val state = CompanionUiState(
             deviceId = "dev-1",
             connectionState = ConnectionState.CONNECTED,
