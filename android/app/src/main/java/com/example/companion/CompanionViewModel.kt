@@ -1,0 +1,431 @@
+package com.example.companion
+
+import android.app.Activity
+import android.app.Application
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.companion.media.AudioPeer
+import com.example.companion.media.CameraPeer
+import com.example.companion.media.ScreenPeer
+import com.example.companion.media.SessionService
+import com.example.companion.net.ApiClient
+import com.example.companion.net.ApiResult
+import com.example.companion.net.SignalingClient
+import com.example.companion.net.SnapshotSender
+import com.example.companion.net.StoredToken
+import com.example.companion.net.TokenStore
+import com.example.companion.net.buildSignalUrl
+import com.example.companion.net.cleartextAllowed
+import com.example.companion.net.byeJson
+import com.example.companion.pairing.isValidCode
+import com.example.companion.pairing.sanitizeCode
+import com.example.companion.text.TextCaptureService
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import org.webrtc.EglBase
+import org.webrtc.PeerConnectionFactory
+import java.time.Duration
+import java.util.concurrent.atomic.AtomicInteger
+
+private const val NON_LAN_HTTP_ERROR =
+    "Сервер должен находиться в локальной сети (LAN): незащищённый HTTP разрешён только к локальным адресам"
+
+data class ActiveSession(val id: String, val mode: String, val state: String)
+
+data class CompanionUiState(
+    val serverUrl: String = DEFAULT_SERVER_URL,
+    val code: String = "",
+    val pairing: Boolean = false,
+    val error: String? = null,
+    val deviceId: String? = null,
+    val connectionState: ConnectionState = ConnectionState.DISCONNECTED,
+    val activeSession: ActiveSession? = null,
+    val sessionError: String? = null,
+    val log: List<String> = emptyList(),
+)
+
+/** Pure state transition for an invalid/revoked token: clear pairing and return to the pairing screen. */
+fun CompanionUiState.clearedForAuthError(): CompanionUiState = copy(
+    deviceId = null,
+    connectionState = ConnectionState.DISCONNECTED,
+    activeSession = null,
+    sessionError = null,
+    pairing = false,
+    error = "Привязка устарела — привяжите устройство заново",
+)
+
+/** Orchestrates pairing, telemetry transmission, and media sessions to the self-hosted server. */
+class CompanionViewModel(application: Application) : AndroidViewModel(application) {
+    private val tokenStore = TokenStore(application)
+    private val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .callTimeout(Duration.ofSeconds(5))
+        .connectTimeout(Duration.ofSeconds(5))
+        .readTimeout(Duration.ofSeconds(5))
+        .build()
+    private val apiClient = ApiClient(httpClient)
+    private val collector = SnapshotCollector(AndroidStatusSource(application))
+    private val signalingClient = SignalingClient()
+    private var stored: StoredToken? = tokenStore.load()
+
+    /** Handle of the periodic telemetry loop; cancelled before a new one is started. */
+    private var telemetryJob: Job? = null
+
+    private val eglBaseLazy = lazy { EglBase.create() }
+    private val eglBase: EglBase by eglBaseLazy
+
+    private val peerFactoryLazy = lazy {
+        PeerConnectionFactory.initialize(
+            PeerConnectionFactory.InitializationOptions
+                .builder(getApplication<Application>())
+                .createInitializationOptions()
+        )
+        PeerConnectionFactory.builder().createPeerConnectionFactory()
+    }
+    private val peerFactory: PeerConnectionFactory by peerFactoryLazy
+
+    private var peerHandleSignal: ((String) -> Unit)? = null
+    private var peerStop: ((String) -> Unit)? = null
+
+    /** Bumped on every endSession so an in-flight beginSession coroutine can detect teardown. */
+    private val sessionEpoch = AtomicInteger(0)
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val coroutineExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        // Surface unexpected coroutine failures instead of crashing the app.
+        android.util.Log.e("CompanionViewModel", "unexpected coroutine failure", throwable)
+        _state.value = _state.value.copy(log = _state.value.log + "coroutine error: ${throwable.message}")
+    }
+    /** Long-lived IO scope; its Job is cancelled in onCleared (A11). One-shot teardown that
+     *  must survive onCleared uses its own short-lived scope instead (see endSession). */
+    private val ioScopeJob = SupervisorJob()
+    private val ioScope = CoroutineScope(ioScopeJob + Dispatchers.IO + coroutineExceptionHandler)
+
+    /** Server-accepted end reasons (mirrors server/app/v1/sessions.py END_REASONS). */
+    private val endReasons = setOf(
+        "user_stopped", "participant_left", "expired",
+        "permission_lost", "system_stopped", "revoked", "connection_lost",
+    )
+
+    private val _state = MutableStateFlow(
+        CompanionUiState(
+            serverUrl = tokenStore.loadServerUrl() ?: DEFAULT_SERVER_URL,
+            deviceId = stored?.deviceId,
+            connectionState = if (stored?.serverUrl?.let { cleartextAllowed(it) } == true) {
+                ConnectionState.CONNECTING
+            } else {
+                ConnectionState.DISCONNECTED
+            },
+        )
+    )
+    val state: StateFlow<CompanionUiState> = _state.asStateFlow()
+
+    init {
+        // Resume the periodic telemetry loop after a restart (stored token + persisted URL),
+        // but refuse cleartext HTTP to a non-LAN host.
+        val token = stored
+        val url = token?.serverUrl
+        if (token != null && url != null) {
+            if (cleartextAllowed(url)) {
+                startTelemetry(url, token.deviceToken)
+            } else {
+                _state.value = _state.value.copy(
+                    connectionState = ConnectionState.DISCONNECTED,
+                    error = NON_LAN_HTTP_ERROR,
+                )
+            }
+        }
+    }
+
+    fun onUrlChange(url: String) {
+        _state.value = _state.value.copy(serverUrl = url)
+        tokenStore.saveServerUrl(url)
+    }
+
+    fun onCodeChange(code: String) {
+        _state.value = _state.value.copy(code = sanitizeCode(code), error = null)
+    }
+
+    fun pair() {
+        val s = _state.value
+        if (s.pairing) return
+        if (!isValidCode(s.code)) {
+            _state.value = s.copy(error = "Код должен состоять из 6 цифр")
+            return
+        }
+        if (!cleartextAllowed(s.serverUrl)) {
+            _state.value = s.copy(error = NON_LAN_HTTP_ERROR)
+            return
+        }
+        _state.value = s.copy(pairing = true, error = null)
+        viewModelScope.launch(coroutineExceptionHandler) {
+            val result = withContext(Dispatchers.IO) { apiClient.claim(s.serverUrl, s.code) }
+            when (result) {
+                is ApiResult.Success -> {
+                    val claim = result.value
+                    tokenStore.save(claim.deviceId, claim.deviceToken, s.serverUrl)
+                    stored = StoredToken(claim.deviceId, claim.deviceToken, s.serverUrl)
+                    startTelemetry(s.serverUrl, claim.deviceToken)
+                    _state.value = _state.value.copy(pairing = false, deviceId = claim.deviceId, error = null)
+                }
+                is ApiResult.NetworkError ->
+                    _state.value = _state.value.copy(pairing = false, error = "Нет соединения с сервером")
+                is ApiResult.HttpError ->
+                    _state.value = _state.value.copy(pairing = false, error = "Ошибка сервера (HTTP ${result.code})")
+                is ApiResult.AuthError ->
+                    _state.value = _state.value.copy(pairing = false, error = "Не удалось привязать (проверьте адрес сервера и код)")
+            }
+        }
+    }
+
+    private fun startTelemetry(baseUrl: String, token: String) {
+        telemetryJob?.cancel()
+        _state.value = _state.value.copy(connectionState = ConnectionState.CONNECTING)
+        telemetryJob = SnapshotSender(baseUrl, httpClient).startPeriodic(
+            scope = viewModelScope,
+            token = token,
+            snapshot = collector::collect,
+            handler = coroutineExceptionHandler,
+            onResult = { result ->
+                when (result) {
+                    is ApiResult.AuthError -> onAuthError()
+                    else -> _state.value = _state.value.copy(
+                        connectionState = nextConnectionState(result is ApiResult.Success),
+                    )
+                }
+            },
+        )
+    }
+
+    /** A token-bearing call was rejected (401/403): stop telemetry, drop the token, re-pair. */
+    private fun onAuthError() {
+        telemetryJob?.cancel()
+        telemetryJob = null
+        tokenStore.clear()
+        stored = null
+        _state.value = _state.value.clearedForAuthError()
+    }
+
+    /** Start a screen session from the MediaProjection permission result (Task 4 wiring). */
+    fun startScreen(projectionResultCode: Int, projectionData: Intent) {
+        if (projectionResultCode != Activity.RESULT_OK) {
+            _state.value = _state.value.copy(sessionError = "Не получено разрешение на захват экрана")
+            return
+        }
+        beginSession("screen") { onError ->
+            val peer = ScreenPeer(
+                getApplication(), eglBase, peerFactory,
+                sendSignal = { signalingClient.send(it) },
+                onStopped = { endSession(it) },
+            )
+            peerHandleSignal = peer::handleSignal
+            peerStop = peer::stop
+            peer.start(projectionData, onError)
+        }
+    }
+
+    /** Start a camera session. */
+    fun startCamera() {
+        beginSession("camera") { onError ->
+            val peer = CameraPeer(
+                getApplication(), eglBase, peerFactory,
+                sendSignal = { signalingClient.send(it) },
+                onStopped = { endSession(it) },
+            )
+            peerHandleSignal = peer::handleSignal
+            peerStop = peer::stop
+            peer.start(onError)
+        }
+    }
+
+    /** Start a microphone session. */
+    fun startMic() {
+        beginSession("mic") { onError ->
+            val peer = AudioPeer(
+                peerFactory,
+                sendSignal = { signalingClient.send(it) },
+                onStopped = { endSession(it) },
+            )
+            peerHandleSignal = peer::handleSignal
+            peerStop = peer::stop
+            peer.start(onError)
+        }
+    }
+
+    /** Forward an inbound signal message to the active peer. */
+    fun onSignal(text: String) {
+        peerHandleSignal?.invoke(text)
+    }
+
+    /** End the active session, cleaning up the peer, signaling, server session and foreground service. */
+    fun endSession(reason: String = "user_stopped") {
+        val s = _state.value
+        val session = s.activeSession
+        val token = stored?.deviceToken
+
+        // Invalidate any in-flight beginSession coroutine, then clear early so a late
+        // signaling onClose/onFailure callback cannot re-enter. Thread-safe; keep synchronous.
+        sessionEpoch.incrementAndGet()
+        _state.value = _state.value.copy(activeSession = null)
+
+        val stopPeer = peerStop
+        peerStop = null
+        peerHandleSignal = null
+
+        // Peer disposal is thread-affine; endSession may be called from OkHttp/libwebrtc
+        // background threads. Marshal to the main thread WITHOUT viewModelScope — that scope
+        // is already cancelled when onCleared runs. Run synchronously when already on the main
+        // thread so onCleared's teardown completes before eglBase.release()/peerFactory.dispose().
+        fun teardown() {
+            runCatching { stopPeer?.invoke(reason) }
+            runCatching { signalingClient.send(byeJson()) }
+            signalingClient.close()
+            SessionService.stop(getApplication())
+            TextCaptureService.instance?.sessionActive = false
+            TextCaptureService.instance?.dismissCaptureNotification()
+            TextCaptureService.instance?.signaling = {}
+            _state.value = _state.value.copy(log = _state.value.log + "session ended ($reason)")
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            teardown()
+        } else {
+            mainHandler.post { teardown() }
+        }
+
+        if (session != null && token != null && session.id.isNotEmpty()) {
+            val serverReason = reason.takeIf { it in endReasons } ?: "system_stopped"
+            // Best-effort one-shot teardown notification. It must NOT run on the ViewModel's
+            // ioScope (cancelled by onCleared) or viewModelScope (cancelled before onCleared
+            // runs): a Job cancelled before its first dispatch never executes, so a
+            // "system_stopped" on Activity destruction would otherwise be dropped and the
+            // server would keep the session "active" until TTL expiry. A fresh, short-lived
+            // scope outlives the ViewModel for exactly this one call.
+            CoroutineScope(SupervisorJob() + Dispatchers.IO + coroutineExceptionHandler).launch {
+                try {
+                    apiClient.endSession(s.serverUrl, token, session.id, serverReason)
+                } catch (_: Exception) {
+                    // Best-effort teardown must never crash the app (e.g. when offline).
+                }
+            }
+        }
+    }
+
+    private fun beginSession(mode: String, startPeer: (onError: (String) -> Unit) -> Unit) {
+        val s = _state.value
+        val token = stored?.deviceToken
+        if (s.activeSession != null) {
+            _state.value = s.copy(sessionError = "Сеанс уже активен")
+            return
+        }
+        if (token == null) {
+            _state.value = s.copy(sessionError = "Устройство не привязано")
+            return
+        }
+
+        // Synchronous in-flight marker so a second rapid start cannot pass the guard above.
+        val epoch = sessionEpoch.incrementAndGet()
+        _state.value = _state.value.copy(activeSession = ActiveSession("", mode, "starting"))
+
+        SessionService.start(getApplication(), mode)
+
+        viewModelScope.launch(coroutineExceptionHandler) {
+            val createResult = withContext(Dispatchers.IO) { apiClient.createSession(s.serverUrl, token, mode) }
+            if (epoch != sessionEpoch.get()) return@launch
+            val id = createResult.failSessionStep("session_create_failed") ?: return@launch
+            _state.value = _state.value.copy(activeSession = ActiveSession(id, mode, "creating"))
+
+            val confirmed = withContext(Dispatchers.IO) { apiClient.confirm(s.serverUrl, token, id) }
+            if (epoch != sessionEpoch.get()) return@launch
+            confirmed.failSessionStep("session_confirm_failed") ?: return@launch
+
+            val connected = withContext(Dispatchers.IO) { apiClient.connect(s.serverUrl, token, id) }
+            if (epoch != sessionEpoch.get()) return@launch
+            connected.failSessionStep("session_connect_failed") ?: return@launch
+
+            val activated = withContext(Dispatchers.IO) { apiClient.activate(s.serverUrl, token, id) }
+            if (epoch != sessionEpoch.get()) return@launch
+            activated.failSessionStep("session_activate_failed") ?: return@launch
+
+            var startFailed = false
+            val onError: (String) -> Unit = { message ->
+                startFailed = true
+                _state.value = _state.value.copy(sessionError = message)
+                endSession("peer_error")
+            }
+            try {
+                startPeer(onError)
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(sessionError = e.message ?: "Не удалось запустить захват")
+                endSession("peer_error")
+                return@launch
+            }
+            if (startFailed) return@launch
+            if (epoch != sessionEpoch.get()) return@launch
+
+            signalingClient.connect(
+                buildSignalUrl(s.serverUrl, id),
+                token,
+                onMessage = { peerHandleSignal?.invoke(it) },
+                onClose = { _, _ -> if (_state.value.activeSession != null) endSession("connection_lost") },
+                onFailure = { if (_state.value.activeSession != null) endSession("connection_lost") },
+            )
+            if (epoch != sessionEpoch.get()) return@launch
+
+            TextCaptureService.instance?.sessionActive = true
+            TextCaptureService.instance?.postCaptureNotification()
+            TextCaptureService.instance?.signaling = { signalingClient.send(it) }
+
+            _state.value = _state.value.copy(
+                activeSession = ActiveSession(id, mode, "active"),
+                sessionError = null,
+                log = _state.value.log + "session active ($mode)",
+            )
+        }
+    }
+
+    private fun failSession(reason: String, message: String) {
+        _state.value = _state.value.copy(sessionError = message)
+        endSession(reason)
+    }
+
+    /**
+     * Route a token-bearing session step's result: returns the success value, or performs the
+     * failure side effect (session error for transient failures, re-pair for [ApiResult.AuthError])
+     * and returns null so the caller bails out.
+     */
+    private fun <T> ApiResult<T>.failSessionStep(reason: String): T? = when (this) {
+        is ApiResult.Success -> value
+        is ApiResult.AuthError -> {
+            endSession("revoked")
+            onAuthError()
+            null
+        }
+        is ApiResult.NetworkError -> {
+            failSession(reason, "Нет соединения с сервером")
+            null
+        }
+        is ApiResult.HttpError -> {
+            failSession(reason, "Ошибка сервера (HTTP $code)")
+            null
+        }
+    }
+
+    override fun onCleared() {
+        endSession("system_stopped")
+        ioScopeJob.cancel()
+        if (eglBaseLazy.isInitialized()) runCatching { eglBase.release() }
+        if (peerFactoryLazy.isInitialized()) runCatching { peerFactory.dispose() }
+        super.onCleared()
+    }
+}
