@@ -103,3 +103,19 @@ def issue_token(participant_id: str, kind: str, device_id: str | None = None) ->
             (token, participant_id, kind, device_id),
         )
     return token
+
+
+def find_token(token: str):
+    with connection() as conn:
+        return conn.execute(
+            "SELECT token, participant_id, kind, device_id, revoked_at FROM v1_tokens WHERE token = %s",
+            (token,),
+        ).fetchone()
+
+
+def touch_device(device_id: str) -> None:
+    with connection() as conn:
+        conn.execute(
+            "UPDATE v1_devices SET last_seen_at = CURRENT_TIMESTAMP WHERE id = %s",
+            (device_id,),
+        )
