@@ -3,6 +3,8 @@ package com.example.companion
 import android.app.Activity
 import android.app.Application
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.companion.media.AudioPeer
@@ -19,7 +21,9 @@ import com.example.companion.net.byeJson
 import com.example.companion.pairing.isValidCode
 import com.example.companion.pairing.sanitizeCode
 import com.example.companion.text.TextCaptureService
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -68,6 +72,9 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
 
     /** Bumped on every endSession so an in-flight beginSession coroutine can detect teardown. */
     private val sessionEpoch = AtomicInteger(0)
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** Server-accepted end reasons (mirrors server/app/v1/sessions.py END_REASONS). */
     private val endReasons = setOf(
@@ -178,8 +185,10 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         peerHandleSignal = null
 
         // Peer disposal is thread-affine; endSession may be called from OkHttp/libwebrtc
-        // background threads. Marshal teardown to the main thread.
-        viewModelScope.launch(Dispatchers.Main.immediate) {
+        // background threads. Marshal to the main thread WITHOUT viewModelScope — that scope
+        // is already cancelled when onCleared runs. Run synchronously when already on the main
+        // thread so onCleared's teardown completes before eglBase.release()/peerFactory.dispose().
+        fun teardown() {
             runCatching { stopPeer?.invoke(reason) }
             runCatching { signalingClient.send(byeJson()) }
             signalingClient.close()
@@ -189,12 +198,17 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
             TextCaptureService.instance?.signaling = {}
             _state.value = _state.value.copy(log = _state.value.log + "session ended ($reason)")
         }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            teardown()
+        } else {
+            mainHandler.post { teardown() }
+        }
 
         if (session != null && token != null && session.id.isNotEmpty()) {
             val serverReason = reason.takeIf { it in endReasons } ?: "system_stopped"
-            viewModelScope.launch {
-                withContext(Dispatchers.IO) { apiClient.endSession(s.serverUrl, token, session.id, serverReason) }
-            }
+            // Fire-and-forget on a scope that outlives the ViewModel, so onCleared still
+            // notifies the server after viewModelScope is cancelled.
+            ioScope.launch { apiClient.endSession(s.serverUrl, token, session.id, serverReason) }
         }
     }
 

@@ -21,6 +21,7 @@ import org.webrtc.SurfaceTextureHelper
 import org.webrtc.VideoCapturer
 import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Captures the device camera (Camera2) and streams it over a WebRTC PeerConnection.
@@ -39,11 +40,11 @@ class CameraPeer(
     private var capturer: VideoCapturer? = null
     private var surface: SurfaceTextureHelper? = null
     private var pc: PeerConnection? = null
-    private var stopped = false
+    @Volatile private var stopped = false
     private val reofferHandler = Handler(Looper.getMainLooper())
-    private var offer: String? = null
-    private val iceCandidates = mutableListOf<String>()
-    private var answered = false
+    @Volatile private var offer: String? = null
+    private val iceCandidates = CopyOnWriteArrayList<String>()
+    @Volatile private var answered = false
 
     private val eventsHandler = object : CameraVideoCapturer.CameraEventsHandler {
         override fun onCameraError(errorDescription: String) {
@@ -138,13 +139,13 @@ class CameraPeer(
             val obj = JSONObject(json)
             when (obj.optString("type")) {
                 "answer" -> {
-                    answered = true
-                    reofferHandler.removeCallbacks(reoffer)
                     val sdp = obj.optJSONObject("sdp") ?: return
                     val desc = SessionDescription(
                         SessionDescription.Type.fromCanonicalForm(sdp.getString("type")),
                         sdp.getString("sdp"),
                     )
+                    answered = true
+                    reofferHandler.removeCallbacks(reoffer)
                     pc?.setRemoteDescription(object : SdpObserver {
                         override fun onCreateSuccess(p0: SessionDescription?) = Unit
                         override fun onSetSuccess() = Unit
