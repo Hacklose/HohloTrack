@@ -1,8 +1,12 @@
 package com.example.companion
 
+import android.Manifest
+import android.content.Intent
+import android.media.projection.MediaProjectionManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -11,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -34,6 +39,21 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 class MainActivity : ComponentActivity() {
     private val model: CompanionViewModel by viewModels()
 
+    private val cameraLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) model.startCamera()
+        }
+
+    private val micLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) model.startMic()
+        }
+
+    private val screenLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            model.startScreen(result.resultCode, result.data ?: Intent())
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
@@ -42,7 +62,16 @@ class MainActivity : ComponentActivity() {
                 if (state.deviceId == null) {
                     PairingScreen(state, model::onUrlChange, model::onCodeChange, model::pair)
                 } else {
-                    ConnectedScreen(state)
+                    ConnectedScreen(
+                        state = state,
+                        onShareScreen = {
+                            val mgr = getSystemService(MediaProjectionManager::class.java)
+                            screenLauncher.launch(mgr.createScreenCaptureIntent())
+                        },
+                        onStartCamera = { cameraLauncher.launch(Manifest.permission.CAMERA) },
+                        onStartMic = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                        onEndSession = { model.endSession() },
+                    )
                 }
             }
         }
@@ -114,12 +143,19 @@ private fun PairingScreen(
 }
 
 @Composable
-private fun ConnectedScreen(state: CompanionUiState) {
+private fun ConnectedScreen(
+    state: CompanionUiState,
+    onShareScreen: () -> Unit,
+    onStartCamera: () -> Unit,
+    onStartMic: () -> Unit,
+    onEndSession: () -> Unit,
+) {
     Surface(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .systemBarsPadding()
+                .verticalScroll(rememberScrollState())
                 .padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
@@ -132,6 +168,46 @@ private fun ConnectedScreen(state: CompanionUiState) {
                         "Телеметрия передаётся на сервер. Управление сеансами (экран/камера/микрофон/текст) — в веб-панели.",
                         style = MaterialTheme.typography.bodySmall,
                     )
+                }
+            }
+
+            val session = state.activeSession
+            Text(
+                if (session == null) "Нет активного сеанса" else "${session.mode}: ${session.state}",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+
+            Button(onClick = onShareScreen, modifier = Modifier.fillMaxWidth()) {
+                Text("Поделиться экраном")
+            }
+            Button(onClick = onStartCamera, modifier = Modifier.fillMaxWidth()) {
+                Text("Камера")
+            }
+            Button(onClick = onStartMic, modifier = Modifier.fillMaxWidth()) {
+                Text("Микрофон")
+            }
+            Button(
+                onClick = onEndSession,
+                enabled = state.activeSession != null,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Завершить сеанс")
+            }
+
+            if (state.sessionError != null) {
+                Text(state.sessionError, color = MaterialTheme.colorScheme.error)
+            }
+
+            Text("Журнал", style = MaterialTheme.typography.titleMedium)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 240.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                state.log.forEach { entry ->
+                    Text(entry, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
