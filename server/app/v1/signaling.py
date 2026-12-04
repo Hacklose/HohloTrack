@@ -1,6 +1,7 @@
 """In-memory WebSocket signaling relay for support sessions."""
 
 import asyncio
+from dataclasses import dataclass
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
@@ -12,35 +13,66 @@ router = APIRouter(prefix="/api/v1", tags=["v1-signaling"])
 ALLOWED = frozenset({"offer", "answer", "ice", "bye", "text"})
 
 
+@dataclass
+class Connection:
+    kind: str
+    token: str
+    ws: WebSocket
+
+
 class ConnectionManager:
     """Tracks live signal connections per session and relays between them."""
 
     def __init__(self):
         self._conns = {}
 
-    async def connect(self, session_id: str, ws: WebSocket) -> None:
-        self._conns.setdefault(session_id, []).append(ws)
+    async def connect(self, session_id: str, kind: str, token: str, ws: WebSocket) -> None:
+        self._conns.setdefault(session_id, []).append(Connection(kind, token, ws))
 
     def disconnect(self, session_id: str, ws: WebSocket) -> None:
         bucket = self._conns.get(session_id)
-        if bucket and ws in bucket:
-            bucket.remove(ws)
-            if not bucket:
-                del self._conns[session_id]
+        if bucket:
+            remaining = [c for c in bucket if c.ws is not ws]
+            if len(remaining) != len(bucket):
+                bucket[:] = remaining
+                if not bucket:
+                    del self._conns[session_id]
+
+    def has_kind(self, session_id: str, kind: str) -> bool:
+        return any(c.kind == kind for c in self._conns.get(session_id, []))
 
     def _others(self, session_id: str, ws: WebSocket):
-        return [o for o in self._conns.get(session_id, []) if o is not ws]
+        return [c for c in self._conns.get(session_id, []) if c.ws is not ws]
 
     async def broadcast_to_others(self, session_id: str, ws: WebSocket, message: dict) -> None:
-        for other in self._others(session_id, ws):
-            await other.send_json(message)
+        for c in self._others(session_id, ws):
+            await c.ws.send_json(message)
 
     async def close_others(self, session_id: str, ws: WebSocket) -> None:
-        for other in self._others(session_id, ws):
-            await other.close()
+        for c in self._others(session_id, ws):
+            await c.ws.close()
+
+    async def close_token(self, token: str) -> None:
+        for bucket in list(self._conns.values()):
+            for c in list(bucket):
+                if c.token == token:
+                    await c.ws.close()
 
 
 manager = ConnectionManager()
+
+
+def _extract_token(websocket: WebSocket) -> tuple[str | None, bool]:
+    """Return (token, from_subprotocol) from the Authorization header or WS subprotocol."""
+    authorization = websocket.headers.get("authorization")
+    if authorization:
+        scheme, _, token = authorization.partition(" ")
+        if scheme == "Bearer" and token:
+            return token, False
+    subprotocol = websocket.headers.get("sec-websocket-protocol")
+    if subprotocol:
+        return subprotocol, True
+    return None, False
 
 
 def _end_and_log_disconnect(session_id: str) -> None:
@@ -61,8 +93,11 @@ def _end_and_log_disconnect(session_id: str) -> None:
 
 @router.websocket("/support-sessions/{session_id}/signal")
 async def signal(websocket: WebSocket, session_id: str) -> None:
-    token = websocket.query_params.get("token")
-    row = storage.find_token(token) if token else None
+    token, from_subprotocol = _extract_token(websocket)
+    if token is None:
+        await websocket.close(code=4001)
+        return
+    row = storage.find_token(token)
     if row is None or row.get("revoked_at") is not None:
         await websocket.close(code=4001)
         return
@@ -78,9 +113,17 @@ async def signal(websocket: WebSocket, session_id: str) -> None:
         await websocket.close(code=4004)
         return
 
-    await websocket.accept()
-    await manager.connect(session_id, websocket)
-    if row.get("kind") == "device":
+    kind = row["kind"]
+    if manager.has_kind(session_id, kind):
+        await websocket.close(code=4002)
+        return
+
+    if from_subprotocol:
+        await websocket.accept(subprotocol=token)
+    else:
+        await websocket.accept()
+    await manager.connect(session_id, kind, token, websocket)
+    if kind == "device":
         storage.touch_device(row["device_id"])
     normal_close = False
     try:

@@ -48,8 +48,12 @@ def signaling(monkeypatch):
 
 def test_allowlist_ignores_unknown_type(signaling):
     client = signaling.client
-    with client.websocket_connect("/api/v1/support-sessions/s1/signal?token=devtok") as device:
-        with client.websocket_connect("/api/v1/support-sessions/s1/signal?token=webtok") as web:
+    with client.websocket_connect(
+        "/api/v1/support-sessions/s1/signal", headers={"Authorization": "Bearer devtok"},
+    ) as device:
+        with client.websocket_connect(
+            "/api/v1/support-sessions/s1/signal", subprotocols=["webtok"],
+        ) as web:
             device.send_json({"type": "chat", "data": "ignored"})
             device.send_json({"type": "offer", "sdp": "x"})
             assert web.receive_json() == {"type": "offer", "sdp": "x"}
@@ -57,15 +61,22 @@ def test_allowlist_ignores_unknown_type(signaling):
 
 def test_invalid_token_is_closed(signaling):
     client = signaling.client
-    with pytest.raises(WebSocketDisconnect):
-        with client.websocket_connect("/api/v1/support-sessions/s1/signal?token=bad") as ws:
-            ws.receive_json()
+    with pytest.raises(WebSocketDisconnect) as exc:
+        with client.websocket_connect(
+            "/api/v1/support-sessions/s1/signal", headers={"Authorization": "Bearer bad"},
+        ):
+            pass
+    assert exc.value.code == 4001
 
 
 def test_retransmission_between_two_participants(signaling):
     client = signaling.client
-    with client.websocket_connect("/api/v1/support-sessions/s1/signal?token=devtok") as device:
-        with client.websocket_connect("/api/v1/support-sessions/s1/signal?token=webtok") as web:
+    with client.websocket_connect(
+        "/api/v1/support-sessions/s1/signal", headers={"Authorization": "Bearer devtok"},
+    ) as device:
+        with client.websocket_connect(
+            "/api/v1/support-sessions/s1/signal", subprotocols=["webtok"],
+        ) as web:
             device.send_json({"type": "ice", "candidate": "c1"})
             assert web.receive_json() == {"type": "ice", "candidate": "c1"}
             web.send_json({"type": "answer", "sdp": "y"})
@@ -74,15 +85,21 @@ def test_retransmission_between_two_participants(signaling):
 
 def test_bye_reaches_other_participant(signaling):
     client = signaling.client
-    with client.websocket_connect("/api/v1/support-sessions/s1/signal?token=devtok") as device:
-        with client.websocket_connect("/api/v1/support-sessions/s1/signal?token=webtok") as web:
+    with client.websocket_connect(
+        "/api/v1/support-sessions/s1/signal", headers={"Authorization": "Bearer devtok"},
+    ) as device:
+        with client.websocket_connect(
+            "/api/v1/support-sessions/s1/signal", subprotocols=["webtok"],
+        ) as web:
             device.send_json({"type": "bye"})
             assert web.receive_json() == {"type": "bye"}
 
 
 def test_ws_disconnect_ends_session(signaling):
     s = signaling
-    with s.client.websocket_connect("/api/v1/support-sessions/s1/signal?token=devtok"):
+    with s.client.websocket_connect(
+        "/api/v1/support-sessions/s1/signal", headers={"Authorization": "Bearer devtok"},
+    ):
         pass  # exit without sending "bye" -> unclean disconnect
 
     assert _eventually(lambda: ("s1", "connection_lost") in s.state.ended)
@@ -91,10 +108,64 @@ def test_ws_disconnect_ends_session(signaling):
 
 def test_device_connect_touches_last_seen(signaling):
     s = signaling
-    with s.client.websocket_connect("/api/v1/support-sessions/s1/signal?token=devtok"):
+    with s.client.websocket_connect(
+        "/api/v1/support-sessions/s1/signal", headers={"Authorization": "Bearer devtok"},
+    ):
         pass
 
     assert _eventually(lambda: "d1" in s.state.touched)
+
+
+def test_ws_auth_via_header(signaling):
+    client = signaling.client
+    with client.websocket_connect(
+        "/api/v1/support-sessions/s1/signal", headers={"Authorization": "Bearer devtok"},
+    ) as device:
+        with client.websocket_connect(
+            "/api/v1/support-sessions/s1/signal", subprotocols=["webtok"],
+        ) as web:
+            device.send_json({"type": "offer", "sdp": "header-auth"})
+            assert web.receive_json() == {"type": "offer", "sdp": "header-auth"}
+
+
+def test_ws_rejects_third_participant(signaling):
+    client = signaling.client
+    with client.websocket_connect(
+        "/api/v1/support-sessions/s1/signal", headers={"Authorization": "Bearer devtok"},
+    ) as device:
+        with client.websocket_connect(
+            "/api/v1/support-sessions/s1/signal", subprotocols=["webtok"],
+        ) as web:
+            with pytest.raises(WebSocketDisconnect) as exc:
+                with client.websocket_connect(
+                    "/api/v1/support-sessions/s1/signal", headers={"Authorization": "Bearer devtok"},
+                ):
+                    pass
+            assert exc.value.code == 4002
+
+
+def test_ws_token_in_query_rejected(signaling):
+    client = signaling.client
+    with pytest.raises(WebSocketDisconnect) as exc:
+        with client.websocket_connect("/api/v1/support-sessions/s1/signal?token=devtok"):
+            pass
+    assert exc.value.code == 4001
+
+
+def test_revoke_closes_live_ws(signaling, monkeypatch):
+    def revoke_token(token):
+        if token in TOKENS:
+            TOKENS[token] = {**TOKENS[token], "revoked_at": "2026-01-01T00:00:00Z"}
+
+    monkeypatch.setattr(storage, "revoke_token", revoke_token)
+    client = signaling.client
+    with client.websocket_connect(
+        "/api/v1/support-sessions/s1/signal", headers={"Authorization": "Bearer devtok"},
+    ) as device:
+        response = client.post("/api/v1/tokens/revoke", headers={"Authorization": "Bearer devtok"})
+        assert response.status_code == 204
+        with pytest.raises(WebSocketDisconnect):
+            device.receive_json()
 
 
 def test_diagnostics_returns_summary(monkeypatch):

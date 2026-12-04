@@ -199,6 +199,14 @@ def find_token(token: str):
         ).fetchone()
 
 
+def revoke_token(token: str) -> None:
+    with connection() as conn:
+        conn.execute(
+            "UPDATE v1_tokens SET revoked_at = CURRENT_TIMESTAMP WHERE token = %s",
+            (token,),
+        )
+
+
 def touch_device(device_id: str) -> None:
     with connection() as conn:
         conn.execute(

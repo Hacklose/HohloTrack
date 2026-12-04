@@ -1,12 +1,14 @@
 """v1 product API: minimal secure pairing without registration."""
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from app.v1 import pairing, storage
+from app.v1 import auth, pairing, storage
+from app.v1.signaling import manager
 
 router = APIRouter(prefix="/api/v1", tags=["v1"])
 
@@ -75,3 +77,10 @@ def claim_pair(req: ClaimRequest) -> ClaimResponse:
     storage.create_device(device_id, participant_id, "Android")
     device_token = storage.issue_token(participant_id, "device", device_id=device_id)
     return ClaimResponse(device_id=device_id, device_token=device_token)
+
+
+@router.post("/tokens/revoke", status_code=204)
+async def revoke_token(token: dict = Depends(auth.require_token)) -> None:
+    """Revoke the presented token and proactively close any live socket using it."""
+    await asyncio.to_thread(storage.revoke_token, token["token"])
+    await manager.close_token(token["token"])
