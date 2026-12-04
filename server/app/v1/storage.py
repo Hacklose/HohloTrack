@@ -104,7 +104,8 @@ def create_pairing(participant_id: str, code: str, expires_at) -> None:
 def find_pairing(code: str):
     with connection() as conn:
         return conn.execute(
-            "SELECT code, participant_id, expires_at, claimed_at FROM v1_pairing_codes WHERE code = %s",
+            "SELECT code, participant_id::text AS participant_id, expires_at, claimed_at "
+            "FROM v1_pairing_codes WHERE code = %s",
             (code,),
         ).fetchone()
 
@@ -138,7 +139,8 @@ def issue_token(participant_id: str, kind: str, device_id: str | None = None) ->
 def find_token(token: str):
     with connection() as conn:
         return conn.execute(
-            "SELECT token, participant_id, kind, device_id, revoked_at FROM v1_tokens WHERE token = %s",
+            "SELECT token, participant_id::text AS participant_id, kind, "
+            "device_id::text AS device_id, revoked_at FROM v1_tokens WHERE token = %s",
             (token,),
         ).fetchone()
 
@@ -171,7 +173,7 @@ def save_telemetry(device_id: str, battery_percent: int, charging, network: str,
 def latest_telemetry(device_id: str):
     with connection() as conn:
         return conn.execute(
-            "SELECT id, battery_percent, charging, network, collected_at FROM v1_telemetry "
+            "SELECT id::text AS id, battery_percent, charging, network, collected_at FROM v1_telemetry "
             "WHERE device_id = %s ORDER BY collected_at DESC LIMIT 1",
             (device_id,),
         ).fetchone()
@@ -180,15 +182,15 @@ def latest_telemetry(device_id: str):
 def list_devices(participant_id: str) -> list[dict]:
     with connection() as conn:
         return conn.execute(
-            "SELECT id, label, last_seen_at FROM v1_devices "
+            "SELECT id::text AS id, label, last_seen_at FROM v1_devices "
             "WHERE participant_id = %s ORDER BY created_at",
             (participant_id,),
         ).fetchall()
 
 
 _SESSION_COLUMNS = (
-    "id, device_id, participant_id, mode, state, created_at, "
-    "confirmed_at, connected_at, activated_at, ended_at, end_reason"
+    "id::text AS id, device_id::text AS device_id, participant_id::text AS participant_id, "
+    "mode, state, created_at, confirmed_at, connected_at, activated_at, ended_at, end_reason"
 )
 
 
@@ -227,7 +229,7 @@ def record_event(session_id: str, kind: str, payload) -> None:
     import json
     with connection() as conn:
         conn.execute(
-            "INSERT INTO v1_session_events (id, session_id, kind, payload) VALUES (%s, %s, %s, %s)",
+            "INSERT INTO v1_session_events (id, session_id, kind, payload) VALUES (%s, %s, %s, %s::jsonb)",
             (str(uuid4()), session_id, kind, json.dumps(payload)),
         )
 
@@ -244,7 +246,7 @@ def list_sessions(participant_id: str) -> list[dict]:
 def list_events(session_id: str, limit: int = 20) -> list[dict]:
     with connection() as conn:
         return conn.execute(
-            "SELECT id, kind, payload, created_at FROM v1_session_events "
+            "SELECT id::text AS id, kind, payload, created_at FROM v1_session_events "
             "WHERE session_id = %s ORDER BY created_at DESC LIMIT %s",
             (session_id, limit),
         ).fetchall()
