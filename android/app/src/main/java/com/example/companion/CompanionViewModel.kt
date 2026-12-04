@@ -1,20 +1,35 @@
 package com.example.companion
 
+import android.app.Activity
 import android.app.Application
+import android.content.Intent
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.companion.media.AudioPeer
+import com.example.companion.media.CameraPeer
+import com.example.companion.media.ScreenPeer
+import com.example.companion.media.SessionService
 import com.example.companion.net.ApiClient
+import com.example.companion.net.SignalingClient
 import com.example.companion.net.SnapshotSender
 import com.example.companion.net.StoredToken
 import com.example.companion.net.TokenStore
+import com.example.companion.net.buildSignalUrl
+import com.example.companion.net.byeJson
 import com.example.companion.pairing.isValidCode
 import com.example.companion.pairing.sanitizeCode
+import com.example.companion.text.TextCaptureService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.webrtc.EglBase
+import org.webrtc.PeerConnectionFactory
+import java.util.concurrent.atomic.AtomicInteger
+
+data class ActiveSession(val id: String, val mode: String, val state: String)
 
 data class CompanionUiState(
     val serverUrl: String = "http://192.168.1.100:8000",
@@ -22,14 +37,43 @@ data class CompanionUiState(
     val pairing: Boolean = false,
     val error: String? = null,
     val deviceId: String? = null,
+    val activeSession: ActiveSession? = null,
+    val sessionError: String? = null,
+    val log: List<String> = emptyList(),
 )
 
-/** Orchestrates pairing and telemetry transmission to the self-hosted server. */
+/** Orchestrates pairing, telemetry transmission, and media sessions to the self-hosted server. */
 class CompanionViewModel(application: Application) : AndroidViewModel(application) {
     private val tokenStore = TokenStore(application)
     private val apiClient = ApiClient()
     private val collector = SnapshotCollector(AndroidStatusSource(application))
+    private val signalingClient = SignalingClient()
     private var stored: StoredToken? = tokenStore.load()
+
+    private val eglBaseLazy = lazy { EglBase.create() }
+    private val eglBase: EglBase by eglBaseLazy
+
+    private val peerFactoryLazy = lazy {
+        PeerConnectionFactory.initialize(
+            PeerConnectionFactory.InitializationOptions
+                .builder(getApplication<Application>())
+                .createInitializationOptions()
+        )
+        PeerConnectionFactory.builder().createPeerConnectionFactory()
+    }
+    private val peerFactory: PeerConnectionFactory by peerFactoryLazy
+
+    private var peerHandleSignal: ((String) -> Unit)? = null
+    private var peerStop: ((String) -> Unit)? = null
+
+    /** Bumped on every endSession so an in-flight beginSession coroutine can detect teardown. */
+    private val sessionEpoch = AtomicInteger(0)
+
+    /** Server-accepted end reasons (mirrors server/app/v1/sessions.py END_REASONS). */
+    private val endReasons = setOf(
+        "user_stopped", "participant_left", "expired",
+        "permission_lost", "system_stopped", "revoked", "connection_lost",
+    )
 
     private val _state = MutableStateFlow(CompanionUiState(deviceId = stored?.deviceId))
     val state: StateFlow<CompanionUiState> = _state.asStateFlow()
@@ -65,5 +109,174 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
 
     private fun startTelemetry(baseUrl: String, token: String) {
         SnapshotSender(baseUrl).startPeriodic(viewModelScope, token, collector::collect)
+    }
+
+    /** Start a screen session from the MediaProjection permission result (Task 4 wiring). */
+    fun startScreen(projectionResultCode: Int, projectionData: Intent) {
+        if (projectionResultCode != Activity.RESULT_OK) {
+            _state.value = _state.value.copy(sessionError = "Не получено разрешение на захват экрана")
+            return
+        }
+        beginSession("screen") { onError ->
+            val peer = ScreenPeer(getApplication(), eglBase, peerFactory) { signalingClient.send(it) }
+            peerHandleSignal = peer::handleSignal
+            peerStop = peer::stop
+            peer.start(projectionData, onError)
+        }
+    }
+
+    /** Start a camera session. */
+    fun startCamera() {
+        beginSession("camera") { onError ->
+            val peer = CameraPeer(getApplication(), eglBase, peerFactory) { signalingClient.send(it) }
+            peerHandleSignal = peer::handleSignal
+            peerStop = peer::stop
+            peer.start(onError)
+        }
+    }
+
+    /** Start a microphone session. */
+    fun startMic() {
+        beginSession("mic") { onError ->
+            val peer = AudioPeer(peerFactory) { signalingClient.send(it) }
+            peerHandleSignal = peer::handleSignal
+            peerStop = peer::stop
+            peer.start(onError)
+        }
+    }
+
+    /** Forward an inbound signal message to the active peer. */
+    fun onSignal(text: String) {
+        peerHandleSignal?.invoke(text)
+    }
+
+    /** End the active session, cleaning up the peer, signaling, server session and foreground service. */
+    fun endSession(reason: String = "user_stopped") {
+        val s = _state.value
+        val session = s.activeSession
+        val token = stored?.deviceToken
+
+        // Invalidate any in-flight beginSession coroutine, then clear early so a late
+        // signaling onClose/onFailure callback cannot re-enter.
+        sessionEpoch.incrementAndGet()
+        _state.value = _state.value.copy(activeSession = null)
+
+        peerStop?.invoke(reason)
+        peerStop = null
+        peerHandleSignal = null
+
+        runCatching { signalingClient.send(byeJson()) }
+        signalingClient.close()
+
+        if (session != null && token != null && session.id.isNotEmpty()) {
+            val serverReason = reason.takeIf { it in endReasons } ?: "system_stopped"
+            viewModelScope.launch {
+                withContext(Dispatchers.IO) { apiClient.endSession(s.serverUrl, token, session.id, serverReason) }
+            }
+        }
+
+        SessionService.stop(getApplication())
+
+        TextCaptureService.instance?.sessionActive = false
+        TextCaptureService.instance?.dismissCaptureNotification()
+        TextCaptureService.instance?.signaling = {}
+
+        _state.value = _state.value.copy(log = _state.value.log + "session ended ($reason)")
+    }
+
+    private fun beginSession(mode: String, startPeer: (onError: (String) -> Unit) -> Unit) {
+        val s = _state.value
+        val token = stored?.deviceToken
+        if (s.activeSession != null) {
+            _state.value = s.copy(sessionError = "Сеанс уже активен")
+            return
+        }
+        if (token == null) {
+            _state.value = s.copy(sessionError = "Устройство не привязано")
+            return
+        }
+
+        // Synchronous in-flight marker so a second rapid start cannot pass the guard above.
+        val epoch = sessionEpoch.incrementAndGet()
+        _state.value = _state.value.copy(activeSession = ActiveSession("", mode, "starting"))
+
+        SessionService.start(getApplication(), mode)
+
+        viewModelScope.launch {
+            val id = withContext(Dispatchers.IO) { apiClient.createSession(s.serverUrl, token, mode) }
+            if (epoch != sessionEpoch.get()) return@launch
+            if (id == null) {
+                failSession("session_create_failed", "Не удалось создать сеанс")
+                return@launch
+            }
+            _state.value = _state.value.copy(activeSession = ActiveSession(id, mode, "creating"))
+
+            val confirmed = withContext(Dispatchers.IO) { apiClient.confirm(s.serverUrl, token, id) }
+            if (epoch != sessionEpoch.get()) return@launch
+            if (!confirmed) {
+                failSession("session_confirm_failed", "Не удалось подтвердить сеанс")
+                return@launch
+            }
+
+            val connected = withContext(Dispatchers.IO) { apiClient.connect(s.serverUrl, token, id) }
+            if (epoch != sessionEpoch.get()) return@launch
+            if (!connected) {
+                failSession("session_connect_failed", "Не удалось подключить сеанс")
+                return@launch
+            }
+
+            val activated = withContext(Dispatchers.IO) { apiClient.activate(s.serverUrl, token, id) }
+            if (epoch != sessionEpoch.get()) return@launch
+            if (!activated) {
+                failSession("session_activate_failed", "Не удалось активировать сеанс")
+                return@launch
+            }
+
+            var startFailed = false
+            val onError: (String) -> Unit = { message ->
+                startFailed = true
+                _state.value = _state.value.copy(sessionError = message)
+                endSession("peer_error")
+            }
+            try {
+                startPeer(onError)
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(sessionError = e.message ?: "Не удалось запустить захват")
+                endSession("peer_error")
+                return@launch
+            }
+            if (startFailed) return@launch
+            if (epoch != sessionEpoch.get()) return@launch
+
+            signalingClient.connect(
+                buildSignalUrl(s.serverUrl, id, token),
+                onMessage = { peerHandleSignal?.invoke(it) },
+                onClose = { _, _ -> if (_state.value.activeSession != null) endSession("connection_lost") },
+                onFailure = { if (_state.value.activeSession != null) endSession("connection_lost") },
+            )
+
+            TextCaptureService.instance?.sessionActive = true
+            TextCaptureService.instance?.postCaptureNotification()
+            TextCaptureService.instance?.signaling = { signalingClient.send(it) }
+
+            _state.value = _state.value.copy(
+                activeSession = ActiveSession(id, mode, "active"),
+                sessionError = null,
+                log = _state.value.log + "session active ($mode)",
+            )
+        }
+    }
+
+    private fun failSession(reason: String, message: String) {
+        _state.value = _state.value.copy(sessionError = message)
+        endSession(reason)
+    }
+
+    override fun onCleared() {
+        runCatching { peerStop?.invoke("system_stopped") }
+        runCatching { signalingClient.close() }
+        if (eglBaseLazy.isInitialized()) runCatching { eglBase.release() }
+        if (peerFactoryLazy.isInitialized()) runCatching { peerFactory.dispose() }
+        super.onCleared()
     }
 }

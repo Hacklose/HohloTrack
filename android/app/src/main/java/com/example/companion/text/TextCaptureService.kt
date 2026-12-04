@@ -22,6 +22,11 @@ class TextCaptureService : AccessibilityService() {
     /** Callback for signaling messages; wired to SignalingClient by the app. */
     var signaling: (String) -> Unit = {}
 
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        instance = this
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         if (event.eventType != AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) return
         if (!TextCaptureGate.allow(sessionActive, notified)) return
@@ -34,6 +39,7 @@ class TextCaptureService : AccessibilityService() {
 
     override fun onDestroy() {
         dismissCaptureNotification()
+        instance = null
         super.onDestroy()
     }
 
@@ -62,5 +68,8 @@ class TextCaptureService : AccessibilityService() {
     companion object {
         private const val CHANNEL_ID = "text_capture"
         private const val NOTIFICATION_ID = 1001
+
+        /** The running service, reachable by the ViewModel while a session is active. */
+        var instance: TextCaptureService? = null
     }
 }

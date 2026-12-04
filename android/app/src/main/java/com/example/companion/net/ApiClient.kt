@@ -67,4 +67,26 @@ class ApiClient(private val client: OkHttpClient = OkHttpClient()) {
             .build()
         client.newCall(request).execute().use { return it.isSuccessful }
     }
+
+    /** Advance a session to `awaiting_consent` (POST `/api/v1/support-sessions/{id}/confirm`). */
+    fun confirm(baseUrl: String, token: String, sessionId: String): Boolean =
+        postLifecycle(baseUrl, token, sessionId, "confirm")
+
+    /** Advance a session to `connecting` (POST `/api/v1/support-sessions/{id}/connect`). */
+    fun connect(baseUrl: String, token: String, sessionId: String): Boolean =
+        postLifecycle(baseUrl, token, sessionId, "connect")
+
+    /** Advance a session to `active` (POST `/api/v1/support-sessions/{id}/activate`). */
+    fun activate(baseUrl: String, token: String, sessionId: String): Boolean =
+        postLifecycle(baseUrl, token, sessionId, "activate")
+
+    /** POST a body-less session lifecycle step; returns true on a 2xx response. */
+    private fun postLifecycle(baseUrl: String, token: String, sessionId: String, action: String): Boolean {
+        val request = Request.Builder()
+            .url("${baseUrl.trimEnd('/')}/api/v1/support-sessions/$sessionId/$action")
+            .header("Authorization", "Bearer $token")
+            .post("{}".toRequestBody("application/json".toMediaType()))
+            .build()
+        client.newCall(request).execute().use { return it.isSuccessful }
+    }
 }
