@@ -1,3 +1,4 @@
+import asyncio
 import time
 from types import SimpleNamespace
 
@@ -142,6 +143,38 @@ def test_ws_rejects_third_participant(signaling):
                 ):
                     pass
             assert exc.value.code == 4002
+
+
+def test_ws_same_kind_concurrent_only_one_admitted(signaling):
+    from app.v1.signaling import signal
+
+    class StubWebSocket:
+        def __init__(self, headers):
+            self.headers = headers
+            self.accepted = False
+            self.closed_code = None
+
+        async def accept(self, subprotocol=None):
+            self.accepted = True
+            await asyncio.sleep(0)  # yield so the TOCTOU window between has_kind and connect is exposed
+
+        async def close(self, code=1000):
+            self.closed_code = code
+
+        async def receive_json(self):
+            raise WebSocketDisconnect()
+
+    async def drive():
+        a = StubWebSocket({"authorization": "Bearer devtok"})
+        b = StubWebSocket({"authorization": "Bearer devtok"})
+        await asyncio.gather(signal(a, "s1"), signal(b, "s1"))
+        return a, b
+
+    a, b = asyncio.run(drive())
+    admitted = [ws for ws in (a, b) if ws.accepted]
+    rejected = [ws for ws in (a, b) if ws.closed_code == 4002]
+    assert len(admitted) == 1, f"expected exactly one admitted, got {len(admitted)}"
+    assert len(rejected) == 1, f"expected exactly one 4002 close, got {len(rejected)}"
 
 
 def test_ws_token_in_query_rejected(signaling):

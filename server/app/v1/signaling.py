@@ -26,7 +26,7 @@ class ConnectionManager:
     def __init__(self):
         self._conns = {}
 
-    async def connect(self, session_id: str, kind: str, token: str, ws: WebSocket) -> None:
+    def connect(self, session_id: str, kind: str, token: str, ws: WebSocket) -> None:
         self._conns.setdefault(session_id, []).append(Connection(kind, token, ws))
 
     def disconnect(self, session_id: str, ws: WebSocket) -> None:
@@ -118,11 +118,18 @@ async def signal(websocket: WebSocket, session_id: str) -> None:
         await websocket.close(code=4002)
         return
 
-    if from_subprotocol:
-        await websocket.accept(subprotocol=token)
-    else:
-        await websocket.accept()
-    await manager.connect(session_id, kind, token, websocket)
+    # Register before accept: has_kind + connect are synchronous, so no event-loop
+    # yield separates them. This closes the TOCTOU race where two concurrent
+    # connects of the same kind could both pass has_kind before either registered.
+    manager.connect(session_id, kind, token, websocket)
+    try:
+        if from_subprotocol:
+            await websocket.accept(subprotocol=token)
+        else:
+            await websocket.accept()
+    except Exception:
+        manager.disconnect(session_id, websocket)
+        raise
     if kind == "device":
         storage.touch_device(row["device_id"])
     normal_close = False
