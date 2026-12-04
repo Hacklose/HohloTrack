@@ -3,6 +3,7 @@ package com.example.companion
 import android.Manifest
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -57,8 +58,14 @@ class MainActivity : ComponentActivity() {
             model.startScreen(result.resultCode, result.data ?: Intent())
         }
 
+    private val notificationsLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* best-effort */ }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 33) {
+            notificationsLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
         setContent {
             MaterialTheme {
                 val state by model.state.collectAsStateWithLifecycle()

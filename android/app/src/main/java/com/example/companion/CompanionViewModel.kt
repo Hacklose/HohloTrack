@@ -12,6 +12,7 @@ import com.example.companion.media.CameraPeer
 import com.example.companion.media.ScreenPeer
 import com.example.companion.media.SessionService
 import com.example.companion.net.ApiClient
+import com.example.companion.net.ApiResult
 import com.example.companion.net.SignalingClient
 import com.example.companion.net.SnapshotSender
 import com.example.companion.net.StoredToken
@@ -22,6 +23,7 @@ import com.example.companion.net.byeJson
 import com.example.companion.pairing.isValidCode
 import com.example.companion.pairing.sanitizeCode
 import com.example.companion.text.TextCaptureService
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -52,6 +54,16 @@ data class CompanionUiState(
     val activeSession: ActiveSession? = null,
     val sessionError: String? = null,
     val log: List<String> = emptyList(),
+)
+
+/** Pure state transition for an invalid/revoked token: clear pairing and return to the pairing screen. */
+fun CompanionUiState.clearedForAuthError(): CompanionUiState = copy(
+    deviceId = null,
+    connectionState = ConnectionState.DISCONNECTED,
+    activeSession = null,
+    sessionError = null,
+    pairing = false,
+    error = "Привязка устарела — привяжите устройство заново",
 )
 
 /** Orchestrates pairing, telemetry transmission, and media sessions to the self-hosted server. */
@@ -90,7 +102,12 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
     private val sessionEpoch = AtomicInteger(0)
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val ioExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        // Surface unexpected coroutine failures instead of crashing the app.
+        android.util.Log.e("CompanionViewModel", "unexpected IO coroutine failure", throwable)
+        _state.value = _state.value.copy(log = _state.value.log + "io error: ${throwable.message}")
+    }
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + ioExceptionHandler)
 
     /** Server-accepted end reasons (mirrors server/app/v1/sessions.py END_REASONS). */
     private val endReasons = setOf(
@@ -150,15 +167,22 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         }
         _state.value = s.copy(pairing = true, error = null)
         viewModelScope.launch {
-            val claim = withContext(Dispatchers.IO) { apiClient.claim(s.serverUrl, s.code) }
-            if (claim == null) {
-                _state.value = _state.value.copy(pairing = false, error = "Не удалось привязать (проверьте адрес сервера и код)")
-                return@launch
+            val result = withContext(Dispatchers.IO) { apiClient.claim(s.serverUrl, s.code) }
+            when (result) {
+                is ApiResult.Success -> {
+                    val claim = result.value
+                    tokenStore.save(claim.deviceId, claim.deviceToken, s.serverUrl)
+                    stored = StoredToken(claim.deviceId, claim.deviceToken, s.serverUrl)
+                    startTelemetry(s.serverUrl, claim.deviceToken)
+                    _state.value = _state.value.copy(pairing = false, deviceId = claim.deviceId, error = null)
+                }
+                is ApiResult.NetworkError ->
+                    _state.value = _state.value.copy(pairing = false, error = "Нет соединения с сервером")
+                is ApiResult.HttpError ->
+                    _state.value = _state.value.copy(pairing = false, error = "Ошибка сервера (HTTP ${result.code})")
+                is ApiResult.AuthError ->
+                    _state.value = _state.value.copy(pairing = false, error = "Не удалось привязать (проверьте адрес сервера и код)")
             }
-            tokenStore.save(claim.deviceId, claim.deviceToken, s.serverUrl)
-            stored = StoredToken(claim.deviceId, claim.deviceToken, s.serverUrl)
-            startTelemetry(s.serverUrl, claim.deviceToken)
-            _state.value = _state.value.copy(pairing = false, deviceId = claim.deviceId, error = null)
         }
     }
 
@@ -169,8 +193,24 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
             scope = viewModelScope,
             token = token,
             snapshot = collector::collect,
-            onResult = { ok -> _state.value = _state.value.copy(connectionState = nextConnectionState(ok)) },
+            onResult = { result ->
+                when (result) {
+                    is ApiResult.AuthError -> onAuthError()
+                    else -> _state.value = _state.value.copy(
+                        connectionState = nextConnectionState(result is ApiResult.Success),
+                    )
+                }
+            },
         )
+    }
+
+    /** A token-bearing call was rejected (401/403): stop telemetry, drop the token, re-pair. */
+    private fun onAuthError() {
+        telemetryJob?.cancel()
+        telemetryJob = null
+        tokenStore.clear()
+        stored = null
+        _state.value = _state.value.clearedForAuthError()
     }
 
     /** Start a screen session from the MediaProjection permission result (Task 4 wiring). */
@@ -263,7 +303,13 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
             val serverReason = reason.takeIf { it in endReasons } ?: "system_stopped"
             // Fire-and-forget on a scope that outlives the ViewModel, so onCleared still
             // notifies the server after viewModelScope is cancelled.
-            ioScope.launch { apiClient.endSession(s.serverUrl, token, session.id, serverReason) }
+            ioScope.launch {
+                try {
+                    apiClient.endSession(s.serverUrl, token, session.id, serverReason)
+                } catch (_: Exception) {
+                    // Best-effort teardown must never crash the app (e.g. when offline).
+                }
+            }
         }
     }
 
@@ -286,34 +332,22 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         SessionService.start(getApplication(), mode)
 
         viewModelScope.launch {
-            val id = withContext(Dispatchers.IO) { apiClient.createSession(s.serverUrl, token, mode) }
+            val createResult = withContext(Dispatchers.IO) { apiClient.createSession(s.serverUrl, token, mode) }
             if (epoch != sessionEpoch.get()) return@launch
-            if (id == null) {
-                failSession("session_create_failed", "Не удалось создать сеанс")
-                return@launch
-            }
+            val id = createResult.failSessionStep("session_create_failed") ?: return@launch
             _state.value = _state.value.copy(activeSession = ActiveSession(id, mode, "creating"))
 
             val confirmed = withContext(Dispatchers.IO) { apiClient.confirm(s.serverUrl, token, id) }
             if (epoch != sessionEpoch.get()) return@launch
-            if (!confirmed) {
-                failSession("session_confirm_failed", "Не удалось подтвердить сеанс")
-                return@launch
-            }
+            confirmed.failSessionStep("session_confirm_failed") ?: return@launch
 
             val connected = withContext(Dispatchers.IO) { apiClient.connect(s.serverUrl, token, id) }
             if (epoch != sessionEpoch.get()) return@launch
-            if (!connected) {
-                failSession("session_connect_failed", "Не удалось подключить сеанс")
-                return@launch
-            }
+            connected.failSessionStep("session_connect_failed") ?: return@launch
 
             val activated = withContext(Dispatchers.IO) { apiClient.activate(s.serverUrl, token, id) }
             if (epoch != sessionEpoch.get()) return@launch
-            if (!activated) {
-                failSession("session_activate_failed", "Не удалось активировать сеанс")
-                return@launch
-            }
+            activated.failSessionStep("session_activate_failed") ?: return@launch
 
             var startFailed = false
             val onError: (String) -> Unit = { message ->
@@ -353,6 +387,28 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
     private fun failSession(reason: String, message: String) {
         _state.value = _state.value.copy(sessionError = message)
         endSession(reason)
+    }
+
+    /**
+     * Route a token-bearing session step's result: returns the success value, or performs the
+     * failure side effect (session error for transient failures, re-pair for [ApiResult.AuthError])
+     * and returns null so the caller bails out.
+     */
+    private fun <T> ApiResult<T>.failSessionStep(reason: String): T? = when (this) {
+        is ApiResult.Success -> value
+        is ApiResult.AuthError -> {
+            endSession("revoked")
+            onAuthError()
+            null
+        }
+        is ApiResult.NetworkError -> {
+            failSession(reason, "Нет соединения с сервером")
+            null
+        }
+        is ApiResult.HttpError -> {
+            failSession(reason, "Ошибка сервера (HTTP $code)")
+            null
+        }
     }
 
     override fun onCleared() {

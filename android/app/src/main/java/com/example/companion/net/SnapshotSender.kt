@@ -13,6 +13,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
 
 private val JSON = "application/json".toMediaType()
 
@@ -27,24 +28,31 @@ open class SnapshotSender(
     private val client: OkHttpClient = OkHttpClient(),
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
-    /** POST one snapshot. Returns true on a 2xx response. */
-    open fun post(token: String, snapshot: DeviceSnapshot): Boolean {
-        val body = snapshotBodyOrNull(snapshot) ?: return false
+    /** POST one snapshot. Success on a 2xx response; failures are classified into [ApiResult]. */
+    open fun post(token: String, snapshot: DeviceSnapshot): ApiResult<Unit> {
+        val body = snapshotBodyOrNull(snapshot) ?: return ApiResult.NetworkError
         val request = Request.Builder()
             .url("${baseUrl.trimEnd('/')}/api/v1/devices/me/snapshot")
             .header("Authorization", "Bearer $token")
             .post(body.toRequestBody(JSON))
             .build()
         return try {
-            client.newCall(request).execute().use { it.isSuccessful }
+            client.newCall(request).execute().use { response ->
+                if (response.isSuccessful) ApiResult.Success(Unit) else classifyFailure(response.code)
+            }
+        } catch (_: IOException) {
+            ApiResult.NetworkError
+        } catch (_: IllegalArgumentException) {
+            ApiResult.NetworkError
         } catch (_: Exception) {
-            false
+            ApiResult.NetworkError
         }
     }
 
     /**
-     * Post periodically on [scope]; stops when the scope is cancelled. The blocking [post] runs
-     * on [dispatcher] (IO by default), never on the caller's dispatcher. Each POST outcome is
+     * Post periodically on [scope]; stops when the scope is cancelled, or immediately on an
+     * [ApiResult.AuthError] (a bad/revoked token must not be retried forever). The blocking [post]
+     * runs on [dispatcher] (IO by default), never on the caller's dispatcher. Each POST outcome is
      * reported through [onResult]. Returns the running [Job] so callers can cancel/guard it.
      */
     fun startPeriodic(
@@ -52,11 +60,12 @@ open class SnapshotSender(
         token: String,
         snapshot: () -> DeviceSnapshot,
         intervalMs: Long = 30_000L,
-        onResult: (Boolean) -> Unit = {},
+        onResult: (ApiResult<Unit>) -> Unit = {},
     ): Job = scope.launch {
         while (isActive) {
-            val succeeded = withContext(dispatcher) { post(token, snapshot()) }
-            onResult(succeeded)
+            val result = withContext(dispatcher) { post(token, snapshot()) }
+            onResult(result)
+            if (result is ApiResult.AuthError) break
             delay(intervalMs)
         }
     }
