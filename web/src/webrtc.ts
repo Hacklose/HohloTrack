@@ -1,7 +1,7 @@
 // WebRTC receiver lifecycle for the web panel: opens the signaling WS, answers the
 // Android peer's offer, forwards its media stream and text, and idempotently reports
 // closure. DOM-only (WebSocket / RTCPeerConnection) — not in the test tsc list.
-import { answerJson, closeCodeMessage, iceJson, inboundCloseReason, wsUrl } from './signal';
+import { answerJson, byeJson, closeCodeMessage, iceJson, inboundCloseReason, wsUrl } from './signal';
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null;
@@ -17,6 +17,7 @@ export class Receiver {
   /** Open the signaling WS and start negotiating once the Android peer's offer arrives. */
   start(
     signalWsUrl: string,
+    token: string,
     onRemoteStream: (stream: MediaStream) => void,
     onText: (text: string) => void,
     onClosed: (reason: string) => void,
@@ -25,7 +26,7 @@ export class Receiver {
     this.offerHandled = false;
     this.onClosed = onClosed;
 
-    const ws = new WebSocket(wsUrl(signalWsUrl));
+    const ws = new WebSocket(wsUrl(signalWsUrl), [token]);
     this.ws = ws;
 
     ws.onopen = () => {
@@ -93,7 +94,7 @@ export class Receiver {
       await pc.setLocalDescription(answer);
       this.send(answerJson(answer.type, answer.sdp ?? ''));
     } catch {
-      // Ignore negotiation failures; the session still ends cleanly on close.
+      this.finish('negotiation_failed');
     }
   }
 
@@ -138,6 +139,7 @@ export class Receiver {
 
   /** Close the WS and the RTCPeerConnection, reporting `reason` exactly once. */
   stop(reason: string): void {
+    this.send(byeJson());
     this.finish(reason);
   }
 }

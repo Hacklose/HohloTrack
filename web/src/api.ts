@@ -37,9 +37,9 @@ export function apiUrl(baseUrl: string, path: string): string {
   return baseUrl.replace(/\/+$/, '') + path;
 }
 
-/** Signaling WS URL (web uses the web token). Mirrors android SignalMessages.buildSignalUrl. */
-export function signalUrl(baseUrl: string, sessionId: string, token: string): string {
-  return apiUrl(baseUrl, '/api/v1/support-sessions/' + sessionId + '/signal') + '?token=' + token;
+/** Signaling WS URL (the web token travels in the WS subprotocol, not the query string). */
+export function signalUrl(baseUrl: string, sessionId: string): string {
+  return apiUrl(baseUrl, '/api/v1/support-sessions/' + sessionId + '/signal');
 }
 
 function isObject(v: unknown): v is Record<string, unknown> {

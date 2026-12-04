@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { diagnostics, endSession, signalUrl, type DeviceDiagnostic, type Diagnostics } from './api';
 import { journalEntries, normalizeDevice, pushCapped } from './telemetry';
 import { Receiver } from './webrtc';
@@ -15,22 +15,6 @@ function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null;
 }
 
-function sessionMode(device: DeviceDiagnostic): string | null {
-  const s = device.active_session;
-  if (!isObject(s)) return null;
-  if (s.state !== 'active') return null;
-  return typeof s.mode === 'string' ? s.mode : null;
-}
-
-function sessionModes(devices: DeviceDiagnostic[]): Set<string> {
-  const modes = new Set<string>();
-  for (const d of devices) {
-    const m = sessionMode(d);
-    if (m !== null) modes.add(m);
-  }
-  return modes;
-}
-
 type ActiveSession = { id: string; mode: string };
 
 function activeSessionOf(device: DeviceDiagnostic): ActiveSession | null {
@@ -41,12 +25,14 @@ function activeSessionOf(device: DeviceDiagnostic): ActiveSession | null {
   return { id: s.id, mode: s.mode };
 }
 
-function findActiveSession(devices: DeviceDiagnostic[]): ActiveSession | null {
+/** mode → active session, first device wins per mode, so every active mode gets a live receiver. */
+function activeSessionsByMode(devices: DeviceDiagnostic[]): Map<string, ActiveSession> {
+  const byMode = new Map<string, ActiveSession>();
   for (const d of devices) {
     const s = activeSessionOf(d);
-    if (s !== null) return s;
+    if (s !== null && !byMode.has(s.mode)) byMode.set(s.mode, s);
   }
-  return null;
+  return byMode;
 }
 
 function MediaTile({ title, active, children }: { title: string; active: boolean; children?: ReactNode }) {
@@ -81,14 +67,59 @@ function LiveAudio({ stream }: { stream: MediaStream | null }) {
   return <audio ref={ref} autoPlay style={{ width: '100%' }} />;
 }
 
+/** Owns one Receiver for a single mode, rendering live media from its own stream. */
+function ModeReceiver({
+  mode,
+  sessionId,
+  baseUrl,
+  token,
+  register,
+  unregister,
+  onText,
+  onClosed,
+  render,
+}: {
+  mode: string;
+  sessionId: string;
+  baseUrl: string;
+  token: string;
+  register: (mode: string, receiver: Receiver) => void;
+  unregister: (mode: string, receiver: Receiver) => void;
+  onText: (text: string) => void;
+  onClosed: (reason: string) => void;
+  render: (stream: MediaStream | null) => ReactNode;
+}) {
+  const [stream, setStream] = useState<MediaStream | null>(null);
+
+  useEffect(() => {
+    const receiver = new Receiver();
+    register(mode, receiver);
+    receiver.start(
+      signalUrl(baseUrl, sessionId),
+      token,
+      (s) => setStream(s),
+      onText,
+      (reason) => {
+        if (reason !== 'teardown') onClosed(reason);
+        setStream(null);
+      },
+    );
+    return () => {
+      receiver.stop('teardown');
+      unregister(mode, receiver);
+    };
+  }, [mode, sessionId, baseUrl, token, register, unregister, onText, onClosed]);
+
+  return <>{render(stream)}</>;
+}
+
 export function Panel({ baseUrl, token, onLogout }: PanelProps) {
   const [data, setData] = useState<Diagnostics | null>(null);
   const [failed, setFailed] = useState(false);
-  const [stream, setStream] = useState<MediaStream | null>(null);
   const [textLog, setTextLog] = useState<TextEntry[]>([]);
   const [textEvents, setTextEvents] = useState<TextEntry[]>([]);
   const [closedReason, setClosedReason] = useState<string | null>(null);
-  const receiverRef = useRef<Receiver | null>(null);
+  const receiversRef = useRef(new Map<string, Receiver>());
   const textSeqRef = useRef(0);
 
   useEffect(() => {
@@ -128,46 +159,42 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
 
   const devices = data?.devices ?? [];
   const events = data?.events ?? [];
-  const modes = sessionModes(devices);
   const first = devices[0];
   const firstView = first ? normalizeDevice(first) : null;
-  const activeSession = findActiveSession(devices);
-  const activeSessionId = activeSession?.id ?? null;
-  const activeMode = activeSession?.mode ?? null;
+  const activeSessions = activeSessionsByMode(devices);
+  const screenSession = activeSessions.get('screen');
+  const cameraSession = activeSessions.get('camera');
+  const micSession = activeSessions.get('mic');
+  const sessionsById = new Map<string, ActiveSession>();
+  for (const s of activeSessions.values()) sessionsById.set(s.id, s);
+  const hasActiveSession = sessionsById.size > 0;
 
-  useEffect(() => {
-    if (activeSessionId === null) {
-      setStream(null);
-      return;
-    }
-    const receiver = new Receiver();
-    receiverRef.current = receiver;
-    setClosedReason(null);
-    receiver.start(
-      signalUrl(baseUrl, activeSessionId, token),
-      (s) => setStream(s),
-      (t) => {
-        const entry: TextEntry = { id: textSeqRef.current++, text: t };
-        setTextLog((prev) => pushCapped(prev, entry, 200));
-        setTextEvents((prev) => pushCapped(prev, entry, 200));
-      },
-      (reason) => {
-        setClosedReason(reason);
-        setStream(null);
-        setTextLog([]);
-        setTextEvents([]);
-      },
-    );
-    return () => {
-      receiver.stop('user_stopped');
-      if (receiverRef.current === receiver) receiverRef.current = null;
-    };
-  }, [activeSessionId, baseUrl, token]);
+  const register = useCallback((mode: string, receiver: Receiver) => {
+    receiversRef.current.set(mode, receiver);
+  }, []);
+
+  const unregister = useCallback((mode: string, receiver: Receiver) => {
+    const map = receiversRef.current;
+    if (map.get(mode) === receiver) map.delete(mode);
+  }, []);
+
+  const onText = useCallback((text: string) => {
+    const entry: TextEntry = { id: textSeqRef.current++, text };
+    setTextLog((prev) => pushCapped(prev, entry, 200));
+    setTextEvents((prev) => pushCapped(prev, entry, 200));
+  }, []);
+
+  const onClosed = useCallback((reason: string) => {
+    setClosedReason(reason);
+  }, []);
 
   async function handleEnd() {
-    if (activeSessionId === null) return;
-    await endSession(baseUrl, token, activeSessionId, 'user_stopped');
-    receiverRef.current?.stop('user_stopped');
+    for (const id of sessionsById.keys()) {
+      await endSession(baseUrl, token, id, 'user_stopped');
+    }
+    const map = receiversRef.current;
+    for (const receiver of map.values()) receiver.stop('user_stopped');
+    map.clear();
   }
 
   return (
@@ -176,7 +203,7 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
         <h1>Android Device Companion</h1>
         <p className="subtitle">Локальная сеть</p>
         <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-          {activeSessionId !== null && (
+          {hasActiveSession && (
             <button type="button" onClick={() => void handleEnd()}>Завершить сеанс</button>
           )}
           <button type="button" onClick={onLogout}>Выйти</button>
@@ -215,14 +242,53 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
       </section>
 
       <section className="tiles" aria-label="Плитки">
-        <MediaTile title="Экран" active={modes.has('screen')}>
-          {activeMode === 'screen' && <LiveVideo stream={stream} />}
+        <MediaTile title="Экран" active={screenSession != null}>
+          {screenSession != null && (
+            <ModeReceiver
+              key="screen"
+              mode="screen"
+              sessionId={screenSession.id}
+              baseUrl={baseUrl}
+              token={token}
+              register={register}
+              unregister={unregister}
+              onText={onText}
+              onClosed={onClosed}
+              render={(stream) => <LiveVideo stream={stream} />}
+            />
+          )}
         </MediaTile>
-        <MediaTile title="Камера" active={modes.has('camera')}>
-          {activeMode === 'camera' && <LiveVideo stream={stream} />}
+        <MediaTile title="Камера" active={cameraSession != null}>
+          {cameraSession != null && (
+            <ModeReceiver
+              key="camera"
+              mode="camera"
+              sessionId={cameraSession.id}
+              baseUrl={baseUrl}
+              token={token}
+              register={register}
+              unregister={unregister}
+              onText={onText}
+              onClosed={onClosed}
+              render={(stream) => <LiveVideo stream={stream} />}
+            />
+          )}
         </MediaTile>
-        <MediaTile title="Микрофон" active={modes.has('mic')}>
-          {activeMode === 'mic' && <LiveAudio stream={stream} />}
+        <MediaTile title="Микрофон" active={micSession != null}>
+          {micSession != null && (
+            <ModeReceiver
+              key="mic"
+              mode="mic"
+              sessionId={micSession.id}
+              baseUrl={baseUrl}
+              token={token}
+              register={register}
+              unregister={unregister}
+              onText={onText}
+              onClosed={onClosed}
+              render={(stream) => <LiveAudio stream={stream} />}
+            />
+          )}
         </MediaTile>
         <article className="tile">
           <h3>Тестовый ввод</h3>

@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "tsc --target es2022 --module commonjs --outDir .test-build src/snapshot.ts src/api.ts src/token.ts src/telemetry.ts src/signal.ts && node -e \"require('fs').writeFileSync('.test-build/package.json', JSON.stringify({type:'commonjs'}))\" && node --test tests/snapshot.test.cjs tests/api.test.cjs tests/telemetry.test.cjs tests/signal.test.cjs tests/media-lab.test.mjs tests/session-lab.test.mjs"
+    "test": "tsc --target es2022 --module commonjs --outDir .test-build src/snapshot.ts src/api.ts src/token.ts src/telemetry.ts src/signal.ts src/webrtc.ts && node -e \"require('fs').writeFileSync('.test-build/package.json', JSON.stringify({type:'commonjs'}))\" && node --test tests/snapshot.test.cjs tests/api.test.cjs tests/telemetry.test.cjs tests/signal.test.cjs tests/webrtc.test.cjs tests/media-lab.test.mjs tests/session-lab.test.mjs"
   },
   "dependencies": {
     "react": "18.3.1",
