@@ -63,6 +63,26 @@ def connection():
                 collected_at timestamptz NOT NULL,
                 created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
             )""")
+            conn.execute("""CREATE TABLE IF NOT EXISTS v1_support_sessions (
+                id uuid PRIMARY KEY,
+                device_id uuid NOT NULL REFERENCES v1_devices(id),
+                participant_id uuid NOT NULL REFERENCES v1_participants(id),
+                mode text NOT NULL CHECK (mode IN ('screen', 'camera', 'mic')),
+                state text NOT NULL CHECK (state IN ('draft', 'awaiting_consent', 'connecting', 'active', 'ended')),
+                created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                confirmed_at timestamptz,
+                connected_at timestamptz,
+                activated_at timestamptz,
+                ended_at timestamptz,
+                end_reason text
+            )""")
+            conn.execute("""CREATE TABLE IF NOT EXISTS v1_session_events (
+                id uuid PRIMARY KEY,
+                session_id uuid NOT NULL REFERENCES v1_support_sessions(id),
+                kind text NOT NULL,
+                payload jsonb,
+                created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""")
             yield conn
     except (psycopg.Error, KeyError, ValueError) as exc:
         raise DatabaseUnavailable("v1 storage unavailable") from exc
@@ -164,3 +184,49 @@ def list_devices(participant_id: str) -> list[dict]:
             "WHERE participant_id = %s ORDER BY created_at",
             (participant_id,),
         ).fetchall()
+
+
+_SESSION_COLUMNS = (
+    "id, device_id, participant_id, mode, state, created_at, "
+    "confirmed_at, connected_at, activated_at, ended_at, end_reason"
+)
+
+
+def create_session(session_id: str, device_id: str, participant_id: str, mode: str) -> dict:
+    with connection() as conn:
+        conn.execute(
+            "INSERT INTO v1_support_sessions (id, device_id, participant_id, mode, state) "
+            "VALUES (%s, %s, %s, %s, 'draft')",
+            (session_id, device_id, participant_id, mode),
+        )
+        return conn.execute(
+            f"SELECT {_SESSION_COLUMNS} FROM v1_support_sessions WHERE id = %s", (session_id,)
+        ).fetchone()
+
+
+def get_session(session_id: str):
+    with connection() as conn:
+        return conn.execute(
+            f"SELECT {_SESSION_COLUMNS} FROM v1_support_sessions WHERE id = %s", (session_id,)
+        ).fetchone()
+
+
+def update_session_state(session_id: str, state: str, **fields) -> dict:
+    assignments = ["state = %s"] + [f"{col} = %s" for col in fields]
+    values = [state] + list(fields.values()) + [session_id]
+    with connection() as conn:
+        conn.execute(
+            f"UPDATE v1_support_sessions SET {', '.join(assignments)} WHERE id = %s", values
+        )
+        return conn.execute(
+            f"SELECT {_SESSION_COLUMNS} FROM v1_support_sessions WHERE id = %s", (session_id,)
+        ).fetchone()
+
+
+def record_event(session_id: str, kind: str, payload) -> None:
+    import json
+    with connection() as conn:
+        conn.execute(
+            "INSERT INTO v1_session_events (id, session_id, kind, payload) VALUES (%s, %s, %s, %s)",
+            (str(uuid4()), session_id, kind, json.dumps(payload)),
+        )
