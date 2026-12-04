@@ -1,8 +1,19 @@
-# Android Device Companion — Stage 01–03
+# Android Device Companion
 
-**Актуальная инструкция для RHEL + Docker Engine:** [docs/demo.md](docs/demo.md). Прежняя инструкция Stage 01 ниже сохранена для истории (PowerShell не нужен). Android: [android/README.md](android/README.md).
+**Актуальная инструкция запуска и приёмки MVP** (v1 API + веб-панель + Android):
+[docs/run-mvp.md](docs/run-mvp.md). Сценарии ручной приёмки на реальном устройстве:
+[docs/acceptance/manual-acceptance.md](docs/acceptance/manual-acceptance.md).
+Устаревшая синтетическая демонстрация (`--profile demo`): [docs/demo.md](docs/demo.md).
 
-# Android Device Companion — этап 01
+---
+
+## Историческое: Stage 01–03 (устарело, PowerShell не нужен)
+
+Ниже — прежние инструкции Stage 01–03. Они описывают старый локальный стенд
+(PowerShell + demo-профиль) и сохранены только для истории; актуальный запуск —
+в `docs/run-mvp.md`.
+
+### Android Device Companion — этап 01
 
 Локальный учебный стенд FastAPI + PostgreSQL. Реализованы только проверки состояния сервера, без сбора данных устройства, аккаунтов или удалённого управления. Android и web появятся на следующих этапах.
 
