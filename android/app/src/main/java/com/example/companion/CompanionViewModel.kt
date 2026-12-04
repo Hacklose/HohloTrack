@@ -107,6 +107,8 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         android.util.Log.e("CompanionViewModel", "unexpected coroutine failure", throwable)
         _state.value = _state.value.copy(log = _state.value.log + "coroutine error: ${throwable.message}")
     }
+    /** Long-lived IO scope; its Job is cancelled in onCleared (A11). One-shot teardown that
+     *  must survive onCleared uses its own short-lived scope instead (see endSession). */
     private val ioScopeJob = SupervisorJob()
     private val ioScope = CoroutineScope(ioScopeJob + Dispatchers.IO + coroutineExceptionHandler)
 
@@ -303,9 +305,13 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
 
         if (session != null && token != null && session.id.isNotEmpty()) {
             val serverReason = reason.takeIf { it in endReasons } ?: "system_stopped"
-            // Fire-and-forget on a scope that outlives the ViewModel, so onCleared still
-            // notifies the server after viewModelScope is cancelled.
-            ioScope.launch {
+            // Best-effort one-shot teardown notification. It must NOT run on the ViewModel's
+            // ioScope (cancelled by onCleared) or viewModelScope (cancelled before onCleared
+            // runs): a Job cancelled before its first dispatch never executes, so a
+            // "system_stopped" on Activity destruction would otherwise be dropped and the
+            // server would keep the session "active" until TTL expiry. A fresh, short-lived
+            // scope outlives the ViewModel for exactly this one call.
+            CoroutineScope(SupervisorJob() + Dispatchers.IO + coroutineExceptionHandler).launch {
                 try {
                     apiClient.endSession(s.serverUrl, token, session.id, serverReason)
                 } catch (_: Exception) {
