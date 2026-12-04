@@ -2,6 +2,7 @@
 
 import os
 from contextlib import contextmanager
+from uuid import uuid4
 
 from app.database import DatabaseUnavailable
 from app.v1 import pairing
@@ -52,6 +53,15 @@ def connection():
                 device_id uuid REFERENCES v1_devices(id),
                 created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 revoked_at timestamptz
+            )""")
+            conn.execute("""CREATE TABLE IF NOT EXISTS v1_telemetry (
+                id uuid PRIMARY KEY,
+                device_id uuid NOT NULL REFERENCES v1_devices(id),
+                battery_percent int NOT NULL CHECK (battery_percent >= 0 AND battery_percent <= 100),
+                charging boolean,
+                network text NOT NULL,
+                collected_at timestamptz NOT NULL,
+                created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
             )""")
             yield conn
     except (psycopg.Error, KeyError, ValueError) as exc:
@@ -119,3 +129,38 @@ def touch_device(device_id: str) -> None:
             "UPDATE v1_devices SET last_seen_at = CURRENT_TIMESTAMP WHERE id = %s",
             (device_id,),
         )
+
+
+def save_telemetry(device_id: str, battery_percent: int, charging, network: str, collected_at) -> dict:
+    row_id = str(uuid4())
+    with connection() as conn:
+        conn.execute(
+            "INSERT INTO v1_telemetry (id, device_id, battery_percent, charging, network, collected_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s)",
+            (row_id, device_id, battery_percent, charging, network, collected_at),
+        )
+    return {
+        "id": row_id,
+        "battery_percent": battery_percent,
+        "charging": charging,
+        "network": network,
+        "collected_at": collected_at,
+    }
+
+
+def latest_telemetry(device_id: str):
+    with connection() as conn:
+        return conn.execute(
+            "SELECT id, battery_percent, charging, network, collected_at FROM v1_telemetry "
+            "WHERE device_id = %s ORDER BY collected_at DESC LIMIT 1",
+            (device_id,),
+        ).fetchone()
+
+
+def list_devices(participant_id: str) -> list[dict]:
+    with connection() as conn:
+        return conn.execute(
+            "SELECT id, label, last_seen_at FROM v1_devices "
+            "WHERE participant_id = %s ORDER BY created_at",
+            (participant_id,),
+        ).fetchall()

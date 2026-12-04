@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from app.database import DatabaseUnavailable, check_database
 from app.v1.routes import router as v1_router
+from app.v1.telemetry_routes import router as v1_telemetry_router
 
 
 class HealthOk(BaseModel):
@@ -20,6 +21,7 @@ class HealthUnavailable(BaseModel):
 
 app = FastAPI(title="Android Device Companion API", version="0.1.0")
 app.include_router(v1_router)
+app.include_router(v1_telemetry_router)
 
 
 @app.get("/health/live", response_model=HealthOk, tags=["health"])
