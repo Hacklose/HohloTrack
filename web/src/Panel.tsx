@@ -136,6 +136,7 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
   const [closedReason, setClosedReason] = useState<string | null>(null);
   const receiversRef = useRef(new Map<string, Receiver>());
   const textSeqRef = useRef(0);
+  const prevHasActiveSessionRef = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -155,6 +156,13 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
         if (r.status === 'error') {
           setFailed(true);
         } else {
+          const nextHasActive = activeSessionsByMode(r.data.devices).size > 0;
+          if (prevHasActiveSessionRef.current && !nextHasActive) {
+            setTextLog([]);
+            setTextEvents([]);
+            setClosedReason(null);
+          }
+          prevHasActiveSessionRef.current = nextHasActive;
           setData(r.data);
           setFailed(false);
         }
@@ -211,6 +219,9 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
     const map = receiversRef.current;
     for (const receiver of map.values()) receiver.stop('user_stopped');
     map.clear();
+    setTextLog([]);
+    setTextEvents([]);
+    setClosedReason(null);
   }
 
   return (
