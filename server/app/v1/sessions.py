@@ -7,6 +7,9 @@ END_REASONS = frozenset({
     "system_stopped", "revoked", "connection_lost",
 })
 
+SESSION_TTL_SECONDS = 3600
+SWEEP_INTERVAL_SECONDS = 60
+
 _TRANSITIONS = {
     "draft": {"confirm": "awaiting_consent", "end": "ended"},
     "awaiting_consent": {"connect": "connecting", "end": "ended"},

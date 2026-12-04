@@ -14,12 +14,83 @@ class PairingCodeCollision(Exception):
     """A generated pairing code already exists and a fresh one must be minted."""
 
 
+def _ensure_schema(conn) -> None:
+    """Create the v1 schema if absent (DDL only; caller holds the advisory lock)."""
+    conn.execute("SELECT pg_advisory_xact_lock(301001)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS v1_participants (
+        id uuid PRIMARY KEY,
+        created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS v1_pairing_codes (
+        code char(6) PRIMARY KEY,
+        participant_id uuid NOT NULL REFERENCES v1_participants(id),
+        expires_at timestamptz NOT NULL,
+        claimed_at timestamptz,
+        claimed_by uuid,
+        failed_attempts int NOT NULL DEFAULT 0,
+        locked_until timestamptz
+    )""")
+    # Migrate pre-existing databases that predate the rate-limit columns.
+    conn.execute(
+        "ALTER TABLE v1_pairing_codes ADD COLUMN IF NOT EXISTS "
+        "failed_attempts int NOT NULL DEFAULT 0"
+    )
+    conn.execute(
+        "ALTER TABLE v1_pairing_codes ADD COLUMN IF NOT EXISTS locked_until timestamptz"
+    )
+    conn.execute("""CREATE TABLE IF NOT EXISTS v1_devices (
+        id uuid PRIMARY KEY,
+        participant_id uuid NOT NULL REFERENCES v1_participants(id),
+        label text NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        last_seen_at timestamptz
+    )""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS v1_tokens (
+        token text PRIMARY KEY,
+        participant_id uuid NOT NULL REFERENCES v1_participants(id),
+        kind text NOT NULL CHECK (kind IN ('device', 'web')),
+        device_id uuid REFERENCES v1_devices(id),
+        created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        revoked_at timestamptz
+    )""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS v1_telemetry (
+        id uuid PRIMARY KEY,
+        device_id uuid NOT NULL REFERENCES v1_devices(id),
+        battery_percent int NOT NULL CHECK (battery_percent >= 0 AND battery_percent <= 100),
+        charging boolean,
+        network text NOT NULL,
+        collected_at timestamptz NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS v1_support_sessions (
+        id uuid PRIMARY KEY,
+        device_id uuid NOT NULL REFERENCES v1_devices(id),
+        participant_id uuid NOT NULL REFERENCES v1_participants(id),
+        mode text NOT NULL CHECK (mode IN ('screen', 'camera', 'mic')),
+        state text NOT NULL CHECK (state IN ('draft', 'awaiting_consent', 'connecting', 'active', 'ended')),
+        created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        confirmed_at timestamptz,
+        connected_at timestamptz,
+        activated_at timestamptz,
+        ended_at timestamptz,
+        end_reason text
+    )""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS v1_session_events (
+        id uuid PRIMARY KEY,
+        session_id uuid NOT NULL REFERENCES v1_support_sessions(id),
+        kind text NOT NULL,
+        payload jsonb,
+        created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )""")
+
+
 @contextmanager
 def connection():
     """Open a connection, ensure the v1 schema exists, yield it.
 
-    Mirrors app.demo.storage.connection; the advisory lock serializes
-    first-time schema creation so concurrent starts do not race.
+    Mirrors app.demo.storage.connection. The advisory lock covers only
+    schema creation: it is taken and released in a short inner transaction,
+    so the yielded connection runs the caller's work without the global lock.
     """
     try:
         import psycopg
@@ -33,72 +104,8 @@ def connection():
             password=os.environ["POSTGRES_PASSWORD"], connect_timeout=2,
             options="-c statement_timeout=2000 -c timezone=UTC", row_factory=dict_row,
         ) as conn:
-            conn.execute("SELECT pg_advisory_xact_lock(301001)")
-            conn.execute("""CREATE TABLE IF NOT EXISTS v1_participants (
-                id uuid PRIMARY KEY,
-                created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
-            )""")
-            conn.execute("""CREATE TABLE IF NOT EXISTS v1_pairing_codes (
-                code char(6) PRIMARY KEY,
-                participant_id uuid NOT NULL REFERENCES v1_participants(id),
-                expires_at timestamptz NOT NULL,
-                claimed_at timestamptz,
-                claimed_by uuid,
-                failed_attempts int NOT NULL DEFAULT 0,
-                locked_until timestamptz
-            )""")
-            # Migrate pre-existing databases that predate the rate-limit columns.
-            conn.execute(
-                "ALTER TABLE v1_pairing_codes ADD COLUMN IF NOT EXISTS "
-                "failed_attempts int NOT NULL DEFAULT 0"
-            )
-            conn.execute(
-                "ALTER TABLE v1_pairing_codes ADD COLUMN IF NOT EXISTS locked_until timestamptz"
-            )
-            conn.execute("""CREATE TABLE IF NOT EXISTS v1_devices (
-                id uuid PRIMARY KEY,
-                participant_id uuid NOT NULL REFERENCES v1_participants(id),
-                label text NOT NULL,
-                created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                last_seen_at timestamptz
-            )""")
-            conn.execute("""CREATE TABLE IF NOT EXISTS v1_tokens (
-                token text PRIMARY KEY,
-                participant_id uuid NOT NULL REFERENCES v1_participants(id),
-                kind text NOT NULL CHECK (kind IN ('device', 'web')),
-                device_id uuid REFERENCES v1_devices(id),
-                created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                revoked_at timestamptz
-            )""")
-            conn.execute("""CREATE TABLE IF NOT EXISTS v1_telemetry (
-                id uuid PRIMARY KEY,
-                device_id uuid NOT NULL REFERENCES v1_devices(id),
-                battery_percent int NOT NULL CHECK (battery_percent >= 0 AND battery_percent <= 100),
-                charging boolean,
-                network text NOT NULL,
-                collected_at timestamptz NOT NULL,
-                created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
-            )""")
-            conn.execute("""CREATE TABLE IF NOT EXISTS v1_support_sessions (
-                id uuid PRIMARY KEY,
-                device_id uuid NOT NULL REFERENCES v1_devices(id),
-                participant_id uuid NOT NULL REFERENCES v1_participants(id),
-                mode text NOT NULL CHECK (mode IN ('screen', 'camera', 'mic')),
-                state text NOT NULL CHECK (state IN ('draft', 'awaiting_consent', 'connecting', 'active', 'ended')),
-                created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                confirmed_at timestamptz,
-                connected_at timestamptz,
-                activated_at timestamptz,
-                ended_at timestamptz,
-                end_reason text
-            )""")
-            conn.execute("""CREATE TABLE IF NOT EXISTS v1_session_events (
-                id uuid PRIMARY KEY,
-                session_id uuid NOT NULL REFERENCES v1_support_sessions(id),
-                kind text NOT NULL,
-                payload jsonb,
-                created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
-            )""")
+            with conn.transaction():
+                _ensure_schema(conn)
             yield conn
     except (psycopg.Error, KeyError, ValueError) as exc:
         raise DatabaseUnavailable("v1 storage unavailable") from exc
@@ -235,15 +242,16 @@ _SESSION_COLUMNS = (
 )
 
 
-def create_session(session_id: str, device_id: str, participant_id: str, mode: str) -> dict:
+def create_session(session_id: str, device_id: str, participant_id: str, mode: str) -> dict | None:
     with connection() as conn:
-        conn.execute(
-            "INSERT INTO v1_support_sessions (id, device_id, participant_id, mode, state) "
-            "VALUES (%s, %s, %s, %s, 'draft')",
-            (session_id, device_id, participant_id, mode),
-        )
         return conn.execute(
-            f"SELECT {_SESSION_COLUMNS} FROM v1_support_sessions WHERE id = %s", (session_id,)
+            "INSERT INTO v1_support_sessions (id, device_id, participant_id, mode, state) "
+            "SELECT %s, %s, %s, %s, 'draft' "
+            "WHERE NOT EXISTS ("
+            "  SELECT 1 FROM v1_support_sessions WHERE device_id = %s AND state != 'ended'"
+            ") "
+            f"RETURNING {_SESSION_COLUMNS}",
+            (session_id, device_id, participant_id, mode, device_id),
         ).fetchone()
 
 
@@ -254,16 +262,44 @@ def get_session(session_id: str):
         ).fetchone()
 
 
-def update_session_state(session_id: str, state: str, **fields) -> dict:
+def transition_session(session_id: str, expected_state: str, next_state: str, **fields) -> dict | None:
+    """Atomically move a session from expected_state to next_state, else None."""
     assignments = ["state = %s"] + [f"{col} = %s" for col in fields]
-    values = [state] + list(fields.values()) + [session_id]
+    values = [next_state] + list(fields.values()) + [session_id, expected_state]
     with connection() as conn:
-        conn.execute(
-            f"UPDATE v1_support_sessions SET {', '.join(assignments)} WHERE id = %s", values
+        cursor = conn.execute(
+            f"UPDATE v1_support_sessions SET {', '.join(assignments)} "
+            "WHERE id = %s AND state = %s",
+            values,
         )
+        if cursor.rowcount != 1:
+            return None
         return conn.execute(
             f"SELECT {_SESSION_COLUMNS} FROM v1_support_sessions WHERE id = %s", (session_id,)
         ).fetchone()
+
+
+def end_session_if_active(session_id: str, reason: str) -> dict | None:
+    """End a session unless it is already ended; returns the fresh row or None."""
+    with connection() as conn:
+        return conn.execute(
+            "UPDATE v1_support_sessions SET state = 'ended', ended_at = now(), end_reason = %s "
+            "WHERE id = %s AND state != 'ended' "
+            f"RETURNING {_SESSION_COLUMNS}",
+            (reason, session_id),
+        ).fetchone()
+
+
+def expire_stale_sessions(ttl_seconds: int) -> int:
+    """End every non-ended session whose latest activity anchor is older than TTL."""
+    with connection() as conn:
+        cursor = conn.execute(
+            "UPDATE v1_support_sessions SET state = 'ended', ended_at = now(), end_reason = 'expired' "
+            "WHERE state != 'ended' AND "
+            "COALESCE(activated_at, connected_at, created_at) < now() - make_interval(secs => %s)",
+            (ttl_seconds,),
+        )
+        return cursor.rowcount
 
 
 def record_event(session_id: str, kind: str, payload) -> None:

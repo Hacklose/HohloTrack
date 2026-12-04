@@ -43,6 +43,8 @@ def create_session(req: CreateSessionRequest, token: dict = Depends(auth.require
     if req.mode not in sessions.MODES:
         raise HTTPException(422, "Invalid mode")
     row = storage.create_session(str(uuid4()), token["device_id"], token["participant_id"], req.mode)
+    if row is None:
+        raise HTTPException(409, "Device already has an active support session")
     return SessionResponse(**row)
 
 
@@ -53,34 +55,34 @@ def _owned_session(session_id: str, token: dict) -> dict:
     return session
 
 
+def _transition(session_id: str, event: str, session: dict, **fields) -> dict:
+    try:
+        next_state = sessions.transition(session["state"], event)
+    except ValueError:
+        raise HTTPException(409, "Invalid state transition")
+    row = storage.transition_session(session_id, session["state"], next_state, **fields)
+    if row is None:
+        raise HTTPException(409, "Concurrent state transition")
+    storage.record_event(session_id, event, {"from": session["state"], "to": next_state})
+    return row
+
+
 @router.post("/support-sessions/{session_id}/confirm", response_model=SessionResponse)
 def confirm(session_id: str, token: dict = Depends(auth.require_device)) -> SessionResponse:
     session = _owned_session(session_id, token)
-    try:
-        next_state = sessions.transition(session["state"], "confirm")
-    except ValueError:
-        raise HTTPException(409, "Invalid state transition")
-    return SessionResponse(**storage.update_session_state(session_id, next_state, confirmed_at=_now()))
+    return SessionResponse(**_transition(session_id, "confirm", session, confirmed_at=_now()))
 
 
 @router.post("/support-sessions/{session_id}/connect", response_model=SessionResponse)
 def connect(session_id: str, token: dict = Depends(auth.require_device)) -> SessionResponse:
     session = _owned_session(session_id, token)
-    try:
-        next_state = sessions.transition(session["state"], "connect")
-    except ValueError:
-        raise HTTPException(409, "Invalid state transition")
-    return SessionResponse(**storage.update_session_state(session_id, next_state, connected_at=_now()))
+    return SessionResponse(**_transition(session_id, "connect", session, connected_at=_now()))
 
 
 @router.post("/support-sessions/{session_id}/activate", response_model=SessionResponse)
 def activate(session_id: str, token: dict = Depends(auth.require_device)) -> SessionResponse:
     session = _owned_session(session_id, token)
-    try:
-        next_state = sessions.transition(session["state"], "activate")
-    except ValueError:
-        raise HTTPException(409, "Invalid state transition")
-    return SessionResponse(**storage.update_session_state(session_id, next_state, activated_at=_now()))
+    return SessionResponse(**_transition(session_id, "activate", session, activated_at=_now()))
 
 
 @router.post("/support-sessions/{session_id}/end", response_model=SessionResponse)
@@ -97,4 +99,11 @@ def end_session(session_id: str, req: EndSessionRequest, token: dict = Depends(a
         raise HTTPException(404, "Session not found")
     if session["state"] == "ended":
         return SessionResponse(**session)
-    return SessionResponse(**storage.update_session_state(session_id, "ended", ended_at=_now(), end_reason=req.reason))
+    row = storage.end_session_if_active(session_id, req.reason)
+    if row is None:
+        row = storage.get_session(session_id)
+        if row is None:
+            raise HTTPException(404, "Session not found")
+    else:
+        storage.record_event(session_id, "end", {"reason": req.reason})
+    return SessionResponse(**row)

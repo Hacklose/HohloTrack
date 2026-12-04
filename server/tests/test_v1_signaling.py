@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
@@ -20,16 +22,20 @@ TOKENS = {
 
 @pytest.fixture
 def signaling(monkeypatch):
+    state = SimpleNamespace(ended=[], events=[])
     monkeypatch.setattr(storage, "find_token", lambda t: TOKENS.get(t))
     monkeypatch.setattr(storage, "get_session", lambda s: SESSION if s == "s1" else None)
-    monkeypatch.setattr(storage, "record_event", lambda *a, **k: None)
+    monkeypatch.setattr(storage, "record_event", lambda sid, kind, payload: state.events.append((sid, kind, payload)))
+    monkeypatch.setattr(
+        storage, "end_session_if_active", lambda sid, reason: state.ended.append((sid, reason)) or None
+    )
     from app.v1.signaling import manager
     manager._conns.clear()
-    return TestClient(main.app)
+    return SimpleNamespace(client=TestClient(main.app), state=state)
 
 
 def test_allowlist_ignores_unknown_type(signaling):
-    client = signaling
+    client = signaling.client
     with client.websocket_connect("/api/v1/support-sessions/s1/signal?token=devtok") as device:
         with client.websocket_connect("/api/v1/support-sessions/s1/signal?token=webtok") as web:
             device.send_json({"type": "chat", "data": "ignored"})
@@ -38,14 +44,14 @@ def test_allowlist_ignores_unknown_type(signaling):
 
 
 def test_invalid_token_is_closed(signaling):
-    client = signaling
+    client = signaling.client
     with pytest.raises(WebSocketDisconnect):
         with client.websocket_connect("/api/v1/support-sessions/s1/signal?token=bad") as ws:
             ws.receive_json()
 
 
 def test_retransmission_between_two_participants(signaling):
-    client = signaling
+    client = signaling.client
     with client.websocket_connect("/api/v1/support-sessions/s1/signal?token=devtok") as device:
         with client.websocket_connect("/api/v1/support-sessions/s1/signal?token=webtok") as web:
             device.send_json({"type": "ice", "candidate": "c1"})
@@ -55,11 +61,20 @@ def test_retransmission_between_two_participants(signaling):
 
 
 def test_bye_reaches_other_participant(signaling):
-    client = signaling
+    client = signaling.client
     with client.websocket_connect("/api/v1/support-sessions/s1/signal?token=devtok") as device:
         with client.websocket_connect("/api/v1/support-sessions/s1/signal?token=webtok") as web:
             device.send_json({"type": "bye"})
             assert web.receive_json() == {"type": "bye"}
+
+
+def test_ws_disconnect_ends_session(signaling):
+    s = signaling
+    with s.client.websocket_connect("/api/v1/support-sessions/s1/signal?token=devtok"):
+        pass  # exit without sending "bye" -> unclean disconnect
+
+    assert ("s1", "connection_lost") in s.state.ended
+    assert ("s1", "disconnect", {"reason": "connection_lost"}) in s.state.events
 
 
 def test_diagnostics_returns_summary(monkeypatch):

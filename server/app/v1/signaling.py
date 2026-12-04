@@ -61,6 +61,7 @@ async def signal(websocket: WebSocket, session_id: str) -> None:
 
     await websocket.accept()
     await manager.connect(session_id, websocket)
+    normal_close = False
     try:
         while True:
             message = await websocket.receive_json()
@@ -68,9 +69,13 @@ async def signal(websocket: WebSocket, session_id: str) -> None:
                 continue
             await manager.broadcast_to_others(session_id, websocket, message)
             if message.get("type") == "bye":
+                normal_close = True
                 break
     except WebSocketDisconnect:
         pass
     finally:
         manager.disconnect(session_id, websocket)
         await manager.close_others(session_id, websocket)
+        if not normal_close:
+            storage.end_session_if_active(session_id, "connection_lost")
+            storage.record_event(session_id, "disconnect", {"reason": "connection_lost"})
