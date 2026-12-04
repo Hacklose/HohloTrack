@@ -2,6 +2,9 @@
 
 MODES = frozenset({"screen", "camera", "mic"})
 STATES = ("draft", "awaiting_consent", "connecting", "active", "ended")
+# A session is only "active" once the device has actually started connecting
+# or streaming: a draft / awaiting_consent row is NOT an active session.
+ACTIVE_STATES = frozenset({"connecting", "active"})
 END_REASONS = frozenset({
     "user_stopped", "participant_left", "expired", "permission_lost",
     "system_stopped", "revoked", "connection_lost",

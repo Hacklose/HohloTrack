@@ -80,6 +80,8 @@ async def signal(websocket: WebSocket, session_id: str) -> None:
 
     await websocket.accept()
     await manager.connect(session_id, websocket)
+    if row.get("kind") == "device":
+        storage.touch_device(row["device_id"])
     normal_close = False
     try:
         while True:

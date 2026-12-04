@@ -1,10 +1,11 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app import main
-from app.v1 import auth, storage, telemetry
+from app.v1 import auth, diagnostics, storage, telemetry
 
 
 def test_networks_frozenset():
@@ -28,6 +29,9 @@ def telemetry_api(monkeypatch):
             "collected_at": collected_at,
         }
         state["telemetry"].append(row)
+        for d in state["devices"]:
+            if d["id"] == device_id:
+                d["last_seen_at"] = collected_at
         return row
 
     def latest_telemetry(device_id):
@@ -113,3 +117,86 @@ def test_list_devices_returns_participant_devices(telemetry_api):
     data = response.json()
     assert [d["id"] for d in data] == ["d1"]
     assert data[0]["label"] == "Android"
+
+
+def test_online_expires_after_ttl(monkeypatch):
+    now = datetime.now(timezone.utc)
+    stale = now - timedelta(seconds=diagnostics.ONLINE_TTL_SECONDS + 1)
+    naive_now = now.replace(tzinfo=None)  # fixtures may return naive datetimes
+
+    monkeypatch.setattr(storage, "list_devices", lambda pid: [
+        {"id": "stale", "label": "Stale", "last_seen_at": stale},
+        {"id": "fresh", "label": "Fresh", "last_seen_at": now},
+        {"id": "snapshot-fresh", "label": "SnapshotFresh", "last_seen_at": None},
+        {"id": "snapshot-stale", "label": "SnapshotStale", "last_seen_at": None},
+        {"id": "naive-fresh", "label": "NaiveFresh", "last_seen_at": naive_now},
+        {"id": "never", "label": "Never", "last_seen_at": None},
+    ])
+
+    snapshots = {
+        "stale": {"id": "t1", "battery_percent": 10, "charging": None, "network": "wifi", "collected_at": stale},
+        "fresh": {"id": "t2", "battery_percent": 10, "charging": None, "network": "wifi", "collected_at": stale},
+        "snapshot-fresh": {"id": "t3", "battery_percent": 10, "charging": None, "network": "wifi", "collected_at": now},
+        "snapshot-stale": {"id": "t4", "battery_percent": 10, "charging": None, "network": "wifi", "collected_at": stale},
+        "naive-fresh": {"id": "t5", "battery_percent": 10, "charging": None, "network": "wifi", "collected_at": None},
+        "never": None,
+    }
+    monkeypatch.setattr(storage, "latest_telemetry", lambda did: snapshots[did])
+    monkeypatch.setattr(storage, "list_sessions", lambda pid: [])
+    monkeypatch.setattr(storage, "list_events", lambda sid, limit=20: [])
+    main.app.dependency_overrides[auth.require_web] = lambda: {
+        "kind": "web", "device_id": None, "participant_id": "p1",
+    }
+
+    client = TestClient(main.app)
+    data = client.get("/api/v1/diagnostics").json()
+    online = {d["id"]: d["online"] for d in data["devices"]}
+    assert online == {
+        "stale": False,
+        "fresh": True,
+        "snapshot-fresh": True,
+        "snapshot-stale": False,
+        "naive-fresh": True,
+        "never": False,
+    }
+    main.app.dependency_overrides.clear()
+
+
+# --- Real-PostgreSQL integration tests (skip when no DB is reachable). ---
+
+
+@pytest.fixture
+def pg():
+    from app.database import DatabaseUnavailable, check_database
+
+    try:
+        check_database()
+    except DatabaseUnavailable as exc:
+        pytest.skip(f"PostgreSQL not reachable: {exc}")
+    return storage
+
+
+def _cleanup_participant(participant_id: str) -> None:
+    with storage.connection() as conn:
+        conn.execute(
+            "DELETE FROM v1_telemetry WHERE device_id IN "
+            "(SELECT id FROM v1_devices WHERE participant_id = %s)",
+            (participant_id,),
+        )
+        conn.execute("DELETE FROM v1_devices WHERE participant_id = %s", (participant_id,))
+        conn.execute("DELETE FROM v1_tokens WHERE participant_id = %s", (participant_id,))
+        conn.execute("DELETE FROM v1_participants WHERE id = %s", (participant_id,))
+
+
+def test_last_seen_at_written_on_snapshot(pg):
+    participant_id = str(uuid4())
+    device_id = str(uuid4())
+    try:
+        storage.create_participant(participant_id)
+        storage.create_device(device_id, participant_id, "d")
+        storage.save_telemetry(device_id, 78, True, "wifi", datetime.now(timezone.utc))
+        devices = storage.list_devices(participant_id)
+        assert len(devices) == 1
+        assert devices[0]["last_seen_at"] is not None
+    finally:
+        _cleanup_participant(participant_id)

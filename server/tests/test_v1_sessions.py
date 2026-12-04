@@ -10,6 +10,7 @@ def test_constants():
         "user_stopped", "participant_left", "expired", "permission_lost",
         "system_stopped", "revoked", "connection_lost",
     })
+    assert sessions.ACTIVE_STATES == frozenset({"connecting", "active"})
 
 
 @pytest.mark.parametrize("state,event,expected", [

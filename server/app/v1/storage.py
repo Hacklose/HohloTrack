@@ -215,6 +215,10 @@ def save_telemetry(device_id: str, battery_percent: int, charging, network: str,
             "VALUES (%s, %s, %s, %s, %s, %s)",
             (row_id, device_id, battery_percent, charging, network, collected_at),
         )
+        conn.execute(
+            "UPDATE v1_devices SET last_seen_at = CURRENT_TIMESTAMP WHERE id = %s",
+            (device_id,),
+        )
     return {
         "id": row_id,
         "battery_percent": battery_percent,

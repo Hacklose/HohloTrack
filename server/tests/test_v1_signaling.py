@@ -33,13 +33,14 @@ def _eventually(predicate, timeout: float = 2.0) -> bool:
 
 @pytest.fixture
 def signaling(monkeypatch):
-    state = SimpleNamespace(ended=[], events=[])
+    state = SimpleNamespace(ended=[], events=[], touched=[])
     monkeypatch.setattr(storage, "find_token", lambda t: TOKENS.get(t))
     monkeypatch.setattr(storage, "get_session", lambda s: SESSION if s == "s1" else None)
     monkeypatch.setattr(storage, "record_event", lambda sid, kind, payload: state.events.append((sid, kind, payload)))
     monkeypatch.setattr(
         storage, "end_session_if_active", lambda sid, reason: state.ended.append((sid, reason)) or None
     )
+    monkeypatch.setattr(storage, "touch_device", lambda did: state.touched.append(did))
     from app.v1.signaling import manager
     manager._conns.clear()
     return SimpleNamespace(client=TestClient(main.app), state=state)
@@ -86,6 +87,14 @@ def test_ws_disconnect_ends_session(signaling):
 
     assert _eventually(lambda: ("s1", "connection_lost") in s.state.ended)
     assert _eventually(lambda: ("s1", "disconnect", {"reason": "connection_lost"}) in s.state.events)
+
+
+def test_device_connect_touches_last_seen(signaling):
+    s = signaling
+    with s.client.websocket_connect("/api/v1/support-sessions/s1/signal?token=devtok"):
+        pass
+
+    assert _eventually(lambda: "d1" in s.state.touched)
 
 
 def test_diagnostics_returns_summary(monkeypatch):
