@@ -1,0 +1,9 @@
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const {classify} = require('../.test-build/snapshot.js');
+const data = {id:'ce19fa58-43c9-4e8f-a5cf-ac68f44bb5db',collected_at:'2026-01-01T00:00:00Z',battery_percent:68,network:'wifi'};
+test('valid response retains exact identity and time',()=>assert.deepEqual(classify(200,data),{kind:'ready',snapshot:data}));
+test('empty response',()=>assert.deepEqual(classify(404,null),{kind:'empty'}));
+test('database error',()=>assert.equal(classify(503,null).kind,'error'));
+test('malformed data',()=>assert.equal(classify(200,{...data,battery_percent:69}).kind,'error'));
+test('invalid timestamp',()=>assert.equal(classify(200,{...data,collected_at:'bad'}).kind,'error'));
