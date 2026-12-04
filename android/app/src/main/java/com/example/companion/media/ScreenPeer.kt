@@ -30,9 +30,9 @@ import org.webrtc.VideoTrack
 class ScreenPeer(
     private val context: Context,
     private val eglBase: EglBase,
+    private val factory: PeerConnectionFactory,
     private val sendSignal: (String) -> Unit,
 ) {
-    private var factory: PeerConnectionFactory? = null
     private var source: VideoSource? = null
     private var track: VideoTrack? = null
     private var capturer: VideoCapturer? = null
@@ -63,14 +63,12 @@ class ScreenPeer(
 
     fun start(projectionResultData: Intent, onError: (String) -> Unit) {
         try {
-            ensureFactory()
-            val f = factory ?: return
-            val src = f.createVideoSource(/* isScreencast = */ true)
-            val trk = f.createVideoTrack(TRACK_ID, src)
+            val src = factory.createVideoSource(/* isScreencast = */ true)
+            val trk = factory.createVideoTrack(TRACK_ID, src)
             source = src
             track = trk
 
-            val peer = f.createPeerConnection(PeerConnection.RTCConfiguration(emptyList()), observer)
+            val peer = factory.createPeerConnection(PeerConnection.RTCConfiguration(emptyList()), observer)
                 ?: throw IllegalStateException("createPeerConnection returned null")
             pc = peer
             peer.addTrack(trk, listOf(STREAM_ID))
@@ -152,14 +150,6 @@ class ScreenPeer(
         track = null
         pc?.close()
         pc = null
-    }
-
-    private fun ensureFactory() {
-        if (factory != null) return
-        PeerConnectionFactory.initialize(
-            PeerConnectionFactory.InitializationOptions.builder(context).createInitializationOptions()
-        )
-        factory = PeerConnectionFactory.builder().createPeerConnectionFactory()
     }
 
     companion object {
