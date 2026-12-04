@@ -374,7 +374,8 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
             if (epoch != sessionEpoch.get()) return@launch
 
             signalingClient.connect(
-                buildSignalUrl(s.serverUrl, id, token),
+                buildSignalUrl(s.serverUrl, id),
+                token,
                 onMessage = { peerHandleSignal?.invoke(it) },
                 onClose = { _, _ -> if (_state.value.activeSession != null) endSession("connection_lost") },
                 onFailure = { if (_state.value.activeSession != null) endSession("connection_lost") },

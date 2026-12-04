@@ -8,17 +8,22 @@ import okhttp3.WebSocketListener
 import okio.ByteString
 import org.json.JSONObject
 
+/** Build the OkHttp WebSocket request carrying the signaling token in the Authorization header. */
+fun signalRequest(url: String, token: String): Request =
+    Request.Builder().url(url).header("Authorization", "Bearer $token").build()
+
 /** OkHttp WebSocket wrapper for the support-session signaling relay. */
 class SignalingClient(private val client: OkHttpClient = OkHttpClient()) {
     private var socket: WebSocket? = null
 
     fun connect(
         url: String,
+        token: String,
         onMessage: (String) -> Unit,
         onClose: (code: Int, reason: String) -> Unit,
         onFailure: (Throwable) -> Unit,
     ) {
-        val request = Request.Builder().url(url).build()
+        val request = signalRequest(url, token)
         socket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, text: String) = onMessage(text)
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) = Unit // binary ignored
