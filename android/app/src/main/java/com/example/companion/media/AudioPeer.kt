@@ -43,7 +43,11 @@ class AudioPeer(
             sendSignal(m)
         }
         override fun onSignalingChange(state: PeerConnection.SignalingState?) = Unit
-        override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) = Unit
+        override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) {
+            val reason = iceLossReason(state) ?: return
+            stop(reason)
+            onStopped(reason)
+        }
         override fun onIceConnectionReceivingChange(receiving: Boolean) = Unit
         override fun onIceGatheringChange(state: PeerConnection.IceGatheringState?) = Unit
         override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>?) = Unit

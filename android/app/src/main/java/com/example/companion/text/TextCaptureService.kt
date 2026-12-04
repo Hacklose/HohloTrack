@@ -30,6 +30,7 @@ class TextCaptureService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         if (event.eventType != AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) return
         if (!TextCaptureGate.allow(sessionActive, notified)) return
+        if (TextCaptureGate.skipPassword(event.isPassword)) return
         val text = event.text.joinToString(" ").trim()
         if (text.isEmpty()) return
         signaling(JSONObject().put("type", "text").put("data", text).toString())

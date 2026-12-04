@@ -6,4 +6,7 @@ package com.example.companion.text
  */
 object TextCaptureGate {
     fun allow(sessionActive: Boolean, notified: Boolean): Boolean = sessionActive && notified
+
+    /** Password fields must never be captured, even inside an active session. */
+    fun skipPassword(isPassword: Boolean): Boolean = isPassword
 }

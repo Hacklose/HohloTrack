@@ -11,4 +11,10 @@ class TextCaptureGateTest {
         check(!TextCaptureGate.allow(sessionActive = true, notified = false))
         check(!TextCaptureGate.allow(sessionActive = false, notified = false))
     }
+
+    @Test
+    fun passwordFieldIsSkipped() {
+        check(TextCaptureGate.skipPassword(isPassword = true))
+        check(!TextCaptureGate.skipPassword(isPassword = false))
+    }
 }

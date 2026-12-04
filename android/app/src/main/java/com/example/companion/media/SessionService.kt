@@ -24,6 +24,16 @@ object SessionServiceType {
 }
 
 /**
+ * Resolves the media mode a foreground-service start intent carries. A missing or
+ * blank extra yields null so the service can stop itself instead of defaulting to
+ * a mode — a null intent must never become "screen" (phantom session after process
+ * death). Pure so JUnit can assert the decision without an Android runtime.
+ */
+object SessionServiceMode {
+    fun resolve(extra: String?): String? = extra?.takeIf { it.isNotBlank() }
+}
+
+/**
  * Foreground service that holds foreground state for the duration of a media
  * session (screen / camera / microphone). Shows a persistent "Активный сеанс"
  * notification and registers the matching foreground-service type required by
@@ -34,7 +44,11 @@ class SessionService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val mode = intent?.getStringExtra(EXTRA_MODE) ?: "screen"
+        val mode = SessionServiceMode.resolve(intent?.getStringExtra(EXTRA_MODE))
+        if (mode == null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         createChannel()
         val notification = Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("Активный сеанс")
@@ -43,7 +57,7 @@ class SessionService : Service() {
             .setOngoing(true)
             .build()
         startForeground(NOTIFICATION_ID, notification, serviceType(mode))
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {

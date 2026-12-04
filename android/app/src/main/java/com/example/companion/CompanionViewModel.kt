@@ -107,7 +107,8 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         android.util.Log.e("CompanionViewModel", "unexpected coroutine failure", throwable)
         _state.value = _state.value.copy(log = _state.value.log + "coroutine error: ${throwable.message}")
     }
-    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + coroutineExceptionHandler)
+    private val ioScopeJob = SupervisorJob()
+    private val ioScope = CoroutineScope(ioScopeJob + Dispatchers.IO + coroutineExceptionHandler)
 
     /** Server-accepted end reasons (mirrors server/app/v1/sessions.py END_REASONS). */
     private val endReasons = setOf(
@@ -372,6 +373,7 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
                 onClose = { _, _ -> if (_state.value.activeSession != null) endSession("connection_lost") },
                 onFailure = { if (_state.value.activeSession != null) endSession("connection_lost") },
             )
+            if (epoch != sessionEpoch.get()) return@launch
 
             TextCaptureService.instance?.sessionActive = true
             TextCaptureService.instance?.postCaptureNotification()
@@ -414,6 +416,7 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
 
     override fun onCleared() {
         endSession("system_stopped")
+        ioScopeJob.cancel()
         if (eglBaseLazy.isInitialized()) runCatching { eglBase.release() }
         if (peerFactoryLazy.isInitialized()) runCatching { peerFactory.dispose() }
         super.onCleared()
