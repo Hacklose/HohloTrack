@@ -10,6 +10,8 @@ from app.v1 import pairing, storage
 
 router = APIRouter(prefix="/api/v1", tags=["v1"])
 
+PAIRING_CODE_RETRY_ATTEMPTS = 10
+
 
 class PairResponse(BaseModel):
     code: str
@@ -31,13 +33,23 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _mint_pairing_code(participant_id: str, expires_at: datetime) -> str:
+    for _ in range(PAIRING_CODE_RETRY_ATTEMPTS):
+        code = pairing.generate_code()
+        try:
+            storage.create_pairing(participant_id, code, expires_at)
+            return code
+        except storage.PairingCodeCollision:
+            continue
+    raise HTTPException(503, "Could not allocate a unique pairing code")
+
+
 @router.post("/pair", status_code=201, response_model=PairResponse)
 def create_pair() -> PairResponse:
     participant_id = str(uuid4())
-    code = pairing.generate_code()
     expires_at = _now() + timedelta(seconds=pairing.CODE_TTL_SECONDS)
     storage.create_participant(participant_id)
-    storage.create_pairing(participant_id, code, expires_at)
+    code = _mint_pairing_code(participant_id, expires_at)
     web_token = storage.issue_token(participant_id, "web")
     return PairResponse(
         code=code, participant_id=participant_id, web_token=web_token, expires_at=expires_at
@@ -49,10 +61,17 @@ def claim_pair(req: ClaimRequest) -> ClaimResponse:
     row = storage.find_pairing(req.code)
     if row is None:
         raise HTTPException(404, "Unknown pairing code")
+    if row.get("locked_until") is not None and _now() < row["locked_until"]:
+        raise HTTPException(429, "Too many failed attempts")
     if row["claimed_at"] is not None or _now() > row["expires_at"]:
+        if storage.record_failed_attempt(req.code) >= pairing.MAX_FAILED_ATTEMPTS:
+            raise HTTPException(429, "Too many failed attempts")
         raise HTTPException(409, "Pairing code no longer valid")
     device_id = str(uuid4())
-    storage.create_device(device_id, row["participant_id"], "Android")
-    storage.mark_pairing_claimed(req.code, device_id)
-    device_token = storage.issue_token(row["participant_id"], "device", device_id=device_id)
+    participant_id = storage.claim_pairing(req.code, device_id)
+    if participant_id is None:
+        # find_pairing saw a valid row but the atomic gate lost: concurrent claim.
+        raise HTTPException(409, "Pairing code no longer valid")
+    storage.create_device(device_id, participant_id, "Android")
+    device_token = storage.issue_token(participant_id, "device", device_id=device_id)
     return ClaimResponse(device_id=device_id, device_token=device_token)

@@ -4,8 +4,14 @@ import os
 from contextlib import contextmanager
 from uuid import uuid4
 
+import psycopg
+
 from app.database import DatabaseUnavailable
 from app.v1 import pairing
+
+
+class PairingCodeCollision(Exception):
+    """A generated pairing code already exists and a fresh one must be minted."""
 
 
 @contextmanager
@@ -37,8 +43,18 @@ def connection():
                 participant_id uuid NOT NULL REFERENCES v1_participants(id),
                 expires_at timestamptz NOT NULL,
                 claimed_at timestamptz,
-                claimed_by uuid
+                claimed_by uuid,
+                failed_attempts int NOT NULL DEFAULT 0,
+                locked_until timestamptz
             )""")
+            # Migrate pre-existing databases that predate the rate-limit columns.
+            conn.execute(
+                "ALTER TABLE v1_pairing_codes ADD COLUMN IF NOT EXISTS "
+                "failed_attempts int NOT NULL DEFAULT 0"
+            )
+            conn.execute(
+                "ALTER TABLE v1_pairing_codes ADD COLUMN IF NOT EXISTS locked_until timestamptz"
+            )
             conn.execute("""CREATE TABLE IF NOT EXISTS v1_devices (
                 id uuid PRIMARY KEY,
                 participant_id uuid NOT NULL REFERENCES v1_participants(id),
@@ -95,27 +111,52 @@ def create_participant(participant_id: str) -> None:
 
 def create_pairing(participant_id: str, code: str, expires_at) -> None:
     with connection() as conn:
-        conn.execute(
-            "INSERT INTO v1_pairing_codes (code, participant_id, expires_at) VALUES (%s, %s, %s)",
-            (code, participant_id, expires_at),
-        )
+        try:
+            conn.execute(
+                "INSERT INTO v1_pairing_codes (code, participant_id, expires_at) VALUES (%s, %s, %s)",
+                (code, participant_id, expires_at),
+            )
+        except psycopg.errors.UniqueViolation as exc:
+            raise PairingCodeCollision(code) from exc
 
 
 def find_pairing(code: str):
     with connection() as conn:
         return conn.execute(
-            "SELECT code, participant_id::text AS participant_id, expires_at, claimed_at "
+            "SELECT code, participant_id::text AS participant_id, expires_at, claimed_at, "
+            "failed_attempts, locked_until "
             "FROM v1_pairing_codes WHERE code = %s",
             (code,),
         ).fetchone()
 
 
-def mark_pairing_claimed(code: str, device_id: str) -> None:
+def claim_pairing(code: str, device_id: str) -> str | None:
+    """Atomically claim an unclaimed, unexpired code; returns participant_id or None.
+
+    The single gated UPDATE is the authoritative one-time gate: exactly one
+    caller wins even under concurrent claims of the same code.
+    """
     with connection() as conn:
-        conn.execute(
-            "UPDATE v1_pairing_codes SET claimed_at = CURRENT_TIMESTAMP, claimed_by = %s WHERE code = %s",
+        row = conn.execute(
+            "UPDATE v1_pairing_codes SET claimed_at = now(), claimed_by = %s "
+            "WHERE code = %s AND claimed_at IS NULL AND expires_at > now() "
+            "RETURNING participant_id::text AS participant_id",
             (device_id, code),
-        )
+        ).fetchone()
+        return row["participant_id"] if row else None
+
+
+def record_failed_attempt(code: str) -> int:
+    """Increment a code's failed-claim counter and lock it out at the threshold."""
+    with connection() as conn:
+        row = conn.execute(
+            "UPDATE v1_pairing_codes SET failed_attempts = failed_attempts + 1, "
+            "locked_until = CASE WHEN failed_attempts + 1 >= %s "
+            "THEN now() + make_interval(secs => %s) ELSE locked_until END "
+            "WHERE code = %s RETURNING failed_attempts",
+            (pairing.MAX_FAILED_ATTEMPTS, pairing.LOCKOUT_SECONDS, code),
+        ).fetchone()
+        return row["failed_attempts"] if row else 0
 
 
 def create_device(device_id: str, participant_id: str, label: str) -> None:
