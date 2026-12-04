@@ -18,6 +18,7 @@ class Connection:
     kind: str
     token: str
     ws: WebSocket
+    server_closed: bool = False
 
 
 class ConnectionManager:
@@ -26,8 +27,10 @@ class ConnectionManager:
     def __init__(self):
         self._conns = {}
 
-    def connect(self, session_id: str, kind: str, token: str, ws: WebSocket) -> None:
-        self._conns.setdefault(session_id, []).append(Connection(kind, token, ws))
+    def connect(self, session_id: str, kind: str, token: str, ws: WebSocket) -> Connection:
+        conn = Connection(kind, token, ws)
+        self._conns.setdefault(session_id, []).append(conn)
+        return conn
 
     def disconnect(self, session_id: str, ws: WebSocket) -> None:
         bucket = self._conns.get(session_id)
@@ -50,6 +53,7 @@ class ConnectionManager:
 
     async def close_others(self, session_id: str, ws: WebSocket) -> None:
         for c in self._others(session_id, ws):
+            c.server_closed = True
             await c.ws.close()
 
     async def close_token(self, token: str) -> None:
@@ -121,7 +125,7 @@ async def signal(websocket: WebSocket, session_id: str) -> None:
     # Register before accept: has_kind + connect are synchronous, so no event-loop
     # yield separates them. This closes the TOCTOU race where two concurrent
     # connects of the same kind could both pass has_kind before either registered.
-    manager.connect(session_id, kind, token, websocket)
+    conn = manager.connect(session_id, kind, token, websocket)
     try:
         if from_subprotocol:
             await websocket.accept(subprotocol=token)
@@ -147,5 +151,5 @@ async def signal(websocket: WebSocket, session_id: str) -> None:
     finally:
         manager.disconnect(session_id, websocket)
         await manager.close_others(session_id, websocket)
-        if not normal_close:
+        if not normal_close and not conn.server_closed:
             await asyncio.to_thread(_end_and_log_disconnect, session_id)
