@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -42,11 +43,13 @@ class MainActivity : ComponentActivity() {
     private val cameraLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted) model.startCamera()
+            else Toast.makeText(this, "Нет разрешения на камеру", Toast.LENGTH_SHORT).show()
         }
 
     private val micLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted) model.startMic()
+            else Toast.makeText(this, "Нет разрешения на микрофон", Toast.LENGTH_SHORT).show()
         }
 
     private val screenLauncher =
