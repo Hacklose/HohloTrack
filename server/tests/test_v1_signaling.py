@@ -1,0 +1,85 @@
+import pytest
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+from app import main
+from app.v1 import auth, storage
+
+SESSION = {
+    "id": "s1", "device_id": "d1", "participant_id": "p1",
+    "mode": "screen", "state": "active",
+    "created_at": None, "confirmed_at": None, "connected_at": None,
+    "activated_at": None, "ended_at": None, "end_reason": None,
+}
+
+TOKENS = {
+    "devtok": {"token": "devtok", "participant_id": "p1", "kind": "device", "device_id": "d1", "revoked_at": None},
+    "webtok": {"token": "webtok", "participant_id": "p1", "kind": "web", "device_id": None, "revoked_at": None},
+}
+
+
+@pytest.fixture
+def signaling(monkeypatch):
+    monkeypatch.setattr(storage, "find_token", lambda t: TOKENS.get(t))
+    monkeypatch.setattr(storage, "get_session", lambda s: SESSION if s == "s1" else None)
+    monkeypatch.setattr(storage, "record_event", lambda *a, **k: None)
+    from app.v1.signaling import manager
+    manager._conns.clear()
+    return TestClient(main.app)
+
+
+def test_allowlist_ignores_unknown_type(signaling):
+    client = signaling
+    with client.websocket_connect("/api/v1/support-sessions/s1/signal?token=devtok") as device:
+        with client.websocket_connect("/api/v1/support-sessions/s1/signal?token=webtok") as web:
+            device.send_json({"type": "chat", "data": "ignored"})
+            device.send_json({"type": "offer", "sdp": "x"})
+            assert web.receive_json() == {"type": "offer", "sdp": "x"}
+
+
+def test_invalid_token_is_closed(signaling):
+    client = signaling
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/api/v1/support-sessions/s1/signal?token=bad") as ws:
+            ws.receive_json()
+
+
+def test_retransmission_between_two_participants(signaling):
+    client = signaling
+    with client.websocket_connect("/api/v1/support-sessions/s1/signal?token=devtok") as device:
+        with client.websocket_connect("/api/v1/support-sessions/s1/signal?token=webtok") as web:
+            device.send_json({"type": "ice", "candidate": "c1"})
+            assert web.receive_json() == {"type": "ice", "candidate": "c1"}
+            web.send_json({"type": "answer", "sdp": "y"})
+            assert device.receive_json() == {"type": "answer", "sdp": "y"}
+
+
+def test_bye_reaches_other_participant(signaling):
+    client = signaling
+    with client.websocket_connect("/api/v1/support-sessions/s1/signal?token=devtok") as device:
+        with client.websocket_connect("/api/v1/support-sessions/s1/signal?token=webtok") as web:
+            device.send_json({"type": "bye"})
+            assert web.receive_json() == {"type": "bye"}
+
+
+def test_diagnostics_returns_summary(monkeypatch):
+    monkeypatch.setattr(storage, "list_devices", lambda pid: [
+        {"id": "d1", "label": "Android", "last_seen_at": None},
+    ])
+    monkeypatch.setattr(storage, "latest_telemetry", lambda did: {
+        "id": "t1", "battery_percent": 78, "charging": True, "network": "wifi", "collected_at": None,
+    })
+    monkeypatch.setattr(storage, "list_sessions", lambda pid: [SESSION])
+    monkeypatch.setattr(storage, "list_events", lambda sid, limit=20: [
+        {"id": "e1", "kind": "confirm", "payload": None},
+    ])
+    main.app.dependency_overrides[auth.require_web] = lambda: {"kind": "web", "device_id": None, "participant_id": "p1"}
+
+    client = TestClient(main.app)
+    response = client.get("/api/v1/diagnostics")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["devices"][0]["id"] == "d1"
+    assert data["devices"][0]["latest_snapshot"]["battery_percent"] == 78
+    assert data["events"][0]["kind"] == "confirm"
+    main.app.dependency_overrides.clear()

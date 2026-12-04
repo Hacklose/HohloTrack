@@ -230,3 +230,21 @@ def record_event(session_id: str, kind: str, payload) -> None:
             "INSERT INTO v1_session_events (id, session_id, kind, payload) VALUES (%s, %s, %s, %s)",
             (str(uuid4()), session_id, kind, json.dumps(payload)),
         )
+
+
+def list_sessions(participant_id: str) -> list[dict]:
+    with connection() as conn:
+        return conn.execute(
+            f"SELECT {_SESSION_COLUMNS} FROM v1_support_sessions "
+            "WHERE participant_id = %s ORDER BY created_at",
+            (participant_id,),
+        ).fetchall()
+
+
+def list_events(session_id: str, limit: int = 20) -> list[dict]:
+    with connection() as conn:
+        return conn.execute(
+            "SELECT id, kind, payload, created_at FROM v1_session_events "
+            "WHERE session_id = %s ORDER BY created_at DESC LIMIT %s",
+            (session_id, limit),
+        ).fetchall()

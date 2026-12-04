@@ -7,8 +7,10 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from app.database import DatabaseUnavailable, check_database
+from app.v1.diagnostics import router as v1_diagnostics_router
 from app.v1.routes import router as v1_router
 from app.v1.session_routes import router as v1_session_router
+from app.v1.signaling import router as v1_signaling_router
 from app.v1.telemetry_routes import router as v1_telemetry_router
 
 
@@ -24,6 +26,8 @@ app = FastAPI(title="Android Device Companion API", version="0.1.0")
 app.include_router(v1_router)
 app.include_router(v1_telemetry_router)
 app.include_router(v1_session_router)
+app.include_router(v1_signaling_router)
+app.include_router(v1_diagnostics_router)
 
 
 @app.get("/health/live", response_model=HealthOk, tags=["health"])
