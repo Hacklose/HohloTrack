@@ -67,9 +67,9 @@ class LocalProjectionActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val pad = (resources.displayMetrics.density * 24).toInt()
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            val pad = (resources.displayMetrics.density * 24).toInt()
             setPadding(pad, pad * 2, pad, pad)
         }
         layout.addView(TextView(this).apply {
