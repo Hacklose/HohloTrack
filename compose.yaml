@@ -27,10 +27,10 @@ services:
       db:
         condition: service_healthy
     ports:
-      - "127.0.0.1:8000:8000"
+      - "8000:8000"
     networks: [local]
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=2).close()"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=2).close()"]
       interval: 5s
       timeout: 3s
       retries: 12
@@ -53,14 +53,38 @@ services:
     ports:
       - "127.0.0.1:8001:8000"
     networks: [local]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=2).close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
     security_opt:
       - no-new-privileges:true
   demo-web:
     profiles: [demo]
-    build: ./web
-    depends_on: [demo-api]
+    build:
+      context: ./web
+      args:
+        NGINX_CONF: nginx.conf
+    depends_on:
+      demo-api:
+        condition: service_healthy
     ports:
       - "127.0.0.1:5173:8080"
+    networks: [local]
+    security_opt:
+      - no-new-privileges:true
+  web:
+    build:
+      context: ./web
+      args:
+        NGINX_CONF: nginx.full.conf
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "80:8080"
     networks: [local]
     security_opt:
       - no-new-privileges:true
