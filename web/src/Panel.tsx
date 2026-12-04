@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
-import { diagnostics, type DeviceDiagnostic, type Diagnostics } from './api';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { diagnostics, endSession, signalUrl, type DeviceDiagnostic, type Diagnostics } from './api';
 import { normalizeDevice } from './telemetry';
+import { Receiver } from './webrtc';
 
 export type PanelProps = {
   baseUrl: string;
@@ -27,6 +28,24 @@ function sessionModes(devices: DeviceDiagnostic[]): Set<string> {
   return modes;
 }
 
+type ActiveSession = { id: string; mode: string };
+
+function activeSessionOf(device: DeviceDiagnostic): ActiveSession | null {
+  const s = device.active_session;
+  if (!isObject(s)) return null;
+  if (s.state !== 'active') return null;
+  if (typeof s.id !== 'string' || typeof s.mode !== 'string') return null;
+  return { id: s.id, mode: s.mode };
+}
+
+function findActiveSession(devices: DeviceDiagnostic[]): ActiveSession | null {
+  for (const d of devices) {
+    const s = activeSessionOf(d);
+    if (s !== null) return s;
+  }
+  return null;
+}
+
 function eventText(e: unknown): string {
   if (!isObject(e)) return String(e);
   const kind = typeof e.kind === 'string' ? e.kind : '';
@@ -37,18 +56,46 @@ function eventText(e: unknown): string {
   return p ? `${kind}: ${p}` : kind;
 }
 
-function MediaTile({ title, active }: { title: string; active: boolean }) {
+function MediaTile({ title, active, children }: { title: string; active: boolean; children?: ReactNode }) {
+  const hasMedia = children != null && children !== false;
   return (
     <article className="tile">
       <h3>{title}</h3>
-      {active ? <p className="live">сеанс активен</p> : <p className="placeholder">ожидает сеанс</p>}
+      {hasMedia ? (
+        children
+      ) : active ? (
+        <p className="live">сеанс активен</p>
+      ) : (
+        <p className="placeholder">ожидает сеанс</p>
+      )}
     </article>
   );
 }
 
-export function Panel({ baseUrl, token }: PanelProps) {
+function LiveVideo({ stream }: { stream: MediaStream | null }) {
+  const ref = useRef<HTMLVideoElement | null>(null);
+  useEffect(() => {
+    if (ref.current) ref.current.srcObject = stream;
+  }, [stream]);
+  return <video ref={ref} autoPlay playsInline muted style={{ width: '100%', maxHeight: 220, background: '#000' }} />;
+}
+
+function LiveAudio({ stream }: { stream: MediaStream | null }) {
+  const ref = useRef<HTMLAudioElement | null>(null);
+  useEffect(() => {
+    if (ref.current) ref.current.srcObject = stream;
+  }, [stream]);
+  return <audio ref={ref} autoPlay style={{ width: '100%' }} />;
+}
+
+export function Panel({ baseUrl, token, onLogout }: PanelProps) {
   const [data, setData] = useState<Diagnostics | null>(null);
   const [failed, setFailed] = useState(false);
+  const [stream, setStream] = useState<MediaStream | null>(null);
+  const [textLog, setTextLog] = useState<string[]>([]);
+  const [textEvents, setTextEvents] = useState<string[]>([]);
+  const [closedReason, setClosedReason] = useState<string | null>(null);
+  const receiverRef = useRef<Receiver | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -75,15 +122,58 @@ export function Panel({ baseUrl, token }: PanelProps) {
   const modes = sessionModes(devices);
   const first = devices[0];
   const firstView = first ? normalizeDevice(first) : null;
+  const activeSession = findActiveSession(devices);
+  const activeSessionId = activeSession?.id ?? null;
+  const activeMode = activeSession?.mode ?? null;
+
+  useEffect(() => {
+    if (activeSessionId === null) {
+      setStream(null);
+      return;
+    }
+    const receiver = new Receiver();
+    receiverRef.current = receiver;
+    setClosedReason(null);
+    receiver.start(
+      signalUrl(baseUrl, activeSessionId, token),
+      (s) => setStream(s),
+      (t) => {
+        setTextLog((prev) => [...prev, t]);
+        setTextEvents((prev) => [...prev, t]);
+      },
+      (reason) => {
+        setClosedReason(reason);
+        setStream(null);
+        setTextLog([]);
+      },
+    );
+    return () => {
+      receiver.stop('user_stopped');
+      if (receiverRef.current === receiver) receiverRef.current = null;
+    };
+  }, [activeSessionId, baseUrl, token]);
+
+  async function handleEnd() {
+    if (activeSessionId === null) return;
+    await endSession(baseUrl, token, activeSessionId, 'user_stopped');
+    receiverRef.current?.stop('user_stopped');
+  }
 
   return (
     <main className="panel">
       <header>
         <h1>Android Device Companion</h1>
         <p className="subtitle">Локальная сеть</p>
+        <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+          {activeSessionId !== null && (
+            <button type="button" onClick={() => void handleEnd()}>Завершить сеанс</button>
+          )}
+          <button type="button" onClick={onLogout}>Выйти</button>
+        </div>
       </header>
 
       {failed && data === null && <p role="alert" className="panel-error">Ошибка получения данных</p>}
+      {closedReason !== null && <p role="status" className="placeholder">{closedReason}</p>}
 
       <section className="devices" aria-label="Устройства">
         <h2>Устройства</h2>
@@ -110,11 +200,26 @@ export function Panel({ baseUrl, token }: PanelProps) {
       </section>
 
       <section className="tiles" aria-label="Плитки">
-        <MediaTile title="Экран" active={modes.has('screen')} />
-        <MediaTile title="Камера" active={modes.has('camera')} />
-        <MediaTile title="Микрофон" active={modes.has('mic')} />
+        <MediaTile title="Экран" active={modes.has('screen')}>
+          {activeMode === 'screen' && <LiveVideo stream={stream} />}
+        </MediaTile>
+        <MediaTile title="Камера" active={modes.has('camera')}>
+          {activeMode === 'camera' && <LiveVideo stream={stream} />}
+        </MediaTile>
+        <MediaTile title="Микрофон" active={modes.has('mic')}>
+          {activeMode === 'mic' && <LiveAudio stream={stream} />}
+        </MediaTile>
         <article className="tile">
           <h3>Тестовый ввод</h3>
+          {textLog.length === 0 ? (
+            <p className="placeholder">нет данных</p>
+          ) : (
+            <ul>
+              {textLog.map((t, i) => (
+                <li key={i}>{t}</li>
+              ))}
+            </ul>
+          )}
         </article>
         <article className="tile">
           <h3>Телеметрия</h3>
@@ -131,12 +236,15 @@ export function Panel({ baseUrl, token }: PanelProps) {
         </article>
         <article className="tile">
           <h3>Журнал</h3>
-          {events.length === 0 ? (
+          {events.length === 0 && textEvents.length === 0 ? (
             <p className="placeholder">пусто</p>
           ) : (
             <ul>
               {events.map((e, i) => (
-                <li key={i}>{eventText(e)}</li>
+                <li key={`ev-${i}`}>{eventText(e)}</li>
+              ))}
+              {textEvents.map((t, i) => (
+                <li key={`tx-${i}`}>{t}</li>
               ))}
             </ul>
           )}
