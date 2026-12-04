@@ -1,7 +1,10 @@
 """In-memory WebSocket signaling relay for support sessions."""
 
+import asyncio
+
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from app.database import DatabaseUnavailable
 from app.v1 import storage
 
 router = APIRouter(prefix="/api/v1", tags=["v1-signaling"])
@@ -38,6 +41,22 @@ class ConnectionManager:
 
 
 manager = ConnectionManager()
+
+
+def _end_and_log_disconnect(session_id: str) -> None:
+    """Non-fatal DB work for an unclean disconnect (runs in a worker thread).
+
+    Runs off the event loop so a down database can never block or crash the
+    relay; each storage call is individually non-fatal on a DB outage.
+    """
+    try:
+        storage.end_session_if_active(session_id, "connection_lost")
+    except DatabaseUnavailable:
+        pass
+    try:
+        storage.record_event(session_id, "disconnect", {"reason": "connection_lost"})
+    except DatabaseUnavailable:
+        pass
 
 
 @router.websocket("/support-sessions/{session_id}/signal")
@@ -77,5 +96,4 @@ async def signal(websocket: WebSocket, session_id: str) -> None:
         manager.disconnect(session_id, websocket)
         await manager.close_others(session_id, websocket)
         if not normal_close:
-            storage.end_session_if_active(session_id, "connection_lost")
-            storage.record_event(session_id, "disconnect", {"reason": "connection_lost"})
+            await asyncio.to_thread(_end_and_log_disconnect, session_id)

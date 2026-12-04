@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
 import pytest
@@ -251,5 +252,23 @@ def test_stale_session_expired_by_sweeper(pg):
         assert storage.get_session(stale["id"])["state"] == "ended"
         assert storage.get_session(stale["id"])["end_reason"] == "expired"
         assert storage.get_session(fresh["id"])["state"] == "draft"
+    finally:
+        _cleanup_participant(participant_id)
+
+
+def test_create_session_concurrent_single_active(pg):
+    participant_id = str(uuid4())
+    device_id = str(uuid4())
+    try:
+        storage.create_participant(participant_id)
+        storage.create_device(device_id, participant_id, "d")
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            rows = list(pool.map(
+                lambda _: storage.create_session(str(uuid4()), device_id, participant_id, "screen"),
+                range(8),
+            ))
+        created = [r for r in rows if r is not None]
+        assert len(created) == 1
+        assert created[0]["device_id"] == device_id
     finally:
         _cleanup_participant(participant_id)

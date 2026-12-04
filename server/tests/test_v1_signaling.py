@@ -1,3 +1,4 @@
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -18,6 +19,16 @@ TOKENS = {
     "devtok": {"token": "devtok", "participant_id": "p1", "kind": "device", "device_id": "d1", "revoked_at": None},
     "webtok": {"token": "webtok", "participant_id": "p1", "kind": "web", "device_id": None, "revoked_at": None},
 }
+
+
+def _eventually(predicate, timeout: float = 2.0) -> bool:
+    """Poll until predicate() is truthy (the WS teardown runs off-thread)."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.01)
+    return predicate()
 
 
 @pytest.fixture
@@ -73,8 +84,8 @@ def test_ws_disconnect_ends_session(signaling):
     with s.client.websocket_connect("/api/v1/support-sessions/s1/signal?token=devtok"):
         pass  # exit without sending "bye" -> unclean disconnect
 
-    assert ("s1", "connection_lost") in s.state.ended
-    assert ("s1", "disconnect", {"reason": "connection_lost"}) in s.state.events
+    assert _eventually(lambda: ("s1", "connection_lost") in s.state.ended)
+    assert _eventually(lambda: ("s1", "disconnect", {"reason": "connection_lost"}) in s.state.events)
 
 
 def test_diagnostics_returns_summary(monkeypatch):
