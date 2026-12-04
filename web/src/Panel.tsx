@@ -67,6 +67,8 @@ function LiveAudio({ stream }: { stream: MediaStream | null }) {
   return <audio ref={ref} autoPlay style={{ width: '100%' }} />;
 }
 
+type ModeStatus = 'connecting' | 'failed' | null;
+
 /** Owns one Receiver for a single mode, rendering live media from its own stream. */
 function ModeReceiver({
   mode,
@@ -87,20 +89,27 @@ function ModeReceiver({
   unregister: (mode: string, receiver: Receiver) => void;
   onText: (text: string) => void;
   onClosed: (reason: string) => void;
-  render: (stream: MediaStream | null) => ReactNode;
+  render: (stream: MediaStream) => ReactNode;
 }) {
   const [stream, setStream] = useState<MediaStream | null>(null);
+  const [status, setStatus] = useState<ModeStatus>('connecting');
 
   useEffect(() => {
     const receiver = new Receiver();
     register(mode, receiver);
+    setStatus('connecting');
     receiver.start(
       signalUrl(baseUrl, sessionId),
       token,
-      (s) => setStream(s),
+      (s) => {
+        setStream(s);
+        setStatus(null);
+      },
       onText,
       (reason) => {
-        if (reason !== 'teardown') onClosed(reason);
+        if (reason === 'teardown') return;
+        onClosed(reason);
+        setStatus('failed');
         setStream(null);
       },
     );
@@ -110,7 +119,13 @@ function ModeReceiver({
     };
   }, [mode, sessionId, baseUrl, token, register, unregister, onText, onClosed]);
 
-  return <>{render(stream)}</>;
+  return (
+    <>
+      {status === 'connecting' && <p className="live">подключение…</p>}
+      {status === 'failed' && <p className="placeholder">ошибка соединения</p>}
+      {stream !== null && render(stream)}
+    </>
+  );
 }
 
 export function Panel({ baseUrl, token, onLogout }: PanelProps) {
@@ -171,6 +186,7 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
 
   const register = useCallback((mode: string, receiver: Receiver) => {
     receiversRef.current.set(mode, receiver);
+    setClosedReason(null);
   }, []);
 
   const unregister = useCallback((mode: string, receiver: Receiver) => {
