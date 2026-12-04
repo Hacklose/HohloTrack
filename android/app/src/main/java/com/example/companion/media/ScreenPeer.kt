@@ -3,6 +3,8 @@ package com.example.companion.media
 import android.content.Context
 import android.content.Intent
 import android.media.projection.MediaProjection
+import android.os.Handler
+import android.os.Looper
 import org.json.JSONObject
 import org.webrtc.DataChannel
 import org.webrtc.EglBase
@@ -32,6 +34,7 @@ class ScreenPeer(
     private val eglBase: EglBase,
     private val factory: PeerConnectionFactory,
     private val sendSignal: (String) -> Unit,
+    private val onStopped: (String) -> Unit,
 ) {
     private var source: VideoSource? = null
     private var track: VideoTrack? = null
@@ -39,6 +42,10 @@ class ScreenPeer(
     private var surface: SurfaceTextureHelper? = null
     private var pc: PeerConnection? = null
     private var stopped = false
+    private val reofferHandler = Handler(Looper.getMainLooper())
+    private var offer: String? = null
+    private val iceCandidates = mutableListOf<String>()
+    private var answered = false
 
     private val observer = object : PeerConnection.Observer {
         override fun onIceCandidate(candidate: IceCandidate) {
@@ -48,6 +55,7 @@ class ScreenPeer(
                     .put("sdpMid", candidate.sdpMid ?: JSONObject.NULL)
                     .put("sdpMLineIndex", candidate.sdpMLineIndex)
                     .put("candidate", candidate.sdp))
+            iceCandidates.add(msg.toString())
             sendSignal(msg.toString())
         }
         override fun onSignalingChange(state: PeerConnection.SignalingState?) = Unit
@@ -59,6 +67,15 @@ class ScreenPeer(
         override fun onRemoveStream(stream: MediaStream?) = Unit
         override fun onDataChannel(channel: DataChannel?) = Unit
         override fun onRenegotiationNeeded() = Unit
+    }
+
+    private val reoffer = object : Runnable {
+        override fun run() {
+            if (stopped || answered) return
+            offer?.let { sendSignal(it) }
+            for (c in iceCandidates) sendSignal(c)
+            reofferHandler.postDelayed(this, RE_OFFER_MS)
+        }
     }
 
     fun start(projectionResultData: Intent, onError: (String) -> Unit) {
@@ -76,7 +93,10 @@ class ScreenPeer(
             val surf = SurfaceTextureHelper.create("screen-capture", eglBase.eglBaseContext)
             surface = surf
             val cap = ScreenCapturerAndroid(projectionResultData, object : MediaProjection.Callback() {
-                override fun onStop() = stop("system_stopped")
+                override fun onStop() {
+                    stop("system_stopped")
+                    onStopped("system_stopped")
+                }
             })
             capturer = cap
             cap.initialize(surf, context.applicationContext, src.capturerObserver)
@@ -92,7 +112,9 @@ class ScreenPeer(
                                 .put("sdp", JSONObject()
                                     .put("type", sdp.type.canonicalForm())
                                     .put("sdp", sdp.description))
+                            offer = msg.toString()
                             sendSignal(msg.toString())
+                            reofferHandler.postDelayed(reoffer, RE_OFFER_MS)
                         }
                         override fun onCreateFailure(p0: String?) = Unit
                         override fun onSetFailure(p0: String?) = onError(p0 ?: "setLocalDescription failed")
@@ -112,6 +134,8 @@ class ScreenPeer(
             val obj = JSONObject(json)
             when (obj.optString("type")) {
                 "answer" -> {
+                    answered = true
+                    reofferHandler.removeCallbacks(reoffer)
                     val sdp = obj.optJSONObject("sdp") ?: return
                     val desc = SessionDescription(
                         SessionDescription.Type.fromCanonicalForm(sdp.getString("type")),
@@ -130,7 +154,10 @@ class ScreenPeer(
                         IceCandidate(c.optString("sdpMid", ""), c.getInt("sdpMLineIndex"), c.getString("candidate"))
                     )
                 }
-                "bye" -> stop("participant_left")
+                "bye" -> {
+                    stop("participant_left")
+                    onStopped("participant_left")
+                }
             }
         } catch (_: Exception) {
             // Ignore malformed signaling; the session is still running.
@@ -140,6 +167,8 @@ class ScreenPeer(
     fun stop(reason: String) {
         if (stopped) return
         stopped = true
+        answered = true
+        reofferHandler.removeCallbacks(reoffer)
         runCatching { capturer?.stopCapture() }
         capturer?.dispose()
         capturer = null
@@ -153,6 +182,7 @@ class ScreenPeer(
     }
 
     companion object {
+        private const val RE_OFFER_MS = 1000L
         private const val TRACK_ID = "screen"
         private const val STREAM_ID = "screen-stream"
         private const val WIDTH = 1280

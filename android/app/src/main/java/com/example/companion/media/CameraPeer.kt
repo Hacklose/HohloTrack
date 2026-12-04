@@ -1,6 +1,8 @@
 package com.example.companion.media
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import com.example.companion.net.iceJson
 import com.example.companion.net.offerJson
 import org.json.JSONObject
@@ -30,6 +32,7 @@ class CameraPeer(
     private val eglBase: EglBase,
     private val factory: PeerConnectionFactory,
     private val sendSignal: (String) -> Unit,
+    private val onStopped: (String) -> Unit,
 ) {
     private var source: VideoSource? = null
     private var track: VideoTrack? = null
@@ -37,10 +40,20 @@ class CameraPeer(
     private var surface: SurfaceTextureHelper? = null
     private var pc: PeerConnection? = null
     private var stopped = false
+    private val reofferHandler = Handler(Looper.getMainLooper())
+    private var offer: String? = null
+    private val iceCandidates = mutableListOf<String>()
+    private var answered = false
 
     private val eventsHandler = object : CameraVideoCapturer.CameraEventsHandler {
-        override fun onCameraError(errorDescription: String) = stop("camera_error")
-        override fun onCameraDisconnected() = stop("camera_disconnected")
+        override fun onCameraError(errorDescription: String) {
+            stop("camera_error")
+            onStopped("camera_error")
+        }
+        override fun onCameraDisconnected() {
+            stop("camera_disconnected")
+            onStopped("camera_disconnected")
+        }
         override fun onCameraFreezed(errorDescription: String) = Unit
         override fun onCameraOpening(cameraName: String) = Unit
         override fun onFirstFrameAvailable() = Unit
@@ -49,7 +62,9 @@ class CameraPeer(
 
     private val observer = object : PeerConnection.Observer {
         override fun onIceCandidate(candidate: IceCandidate) {
-            sendSignal(iceJson(candidate.sdpMid, candidate.sdpMLineIndex, candidate.sdp))
+            val m = iceJson(candidate.sdpMid, candidate.sdpMLineIndex, candidate.sdp)
+            iceCandidates.add(m)
+            sendSignal(m)
         }
         override fun onSignalingChange(state: PeerConnection.SignalingState?) = Unit
         override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) = Unit
@@ -60,6 +75,15 @@ class CameraPeer(
         override fun onRemoveStream(stream: MediaStream?) = Unit
         override fun onDataChannel(channel: DataChannel?) = Unit
         override fun onRenegotiationNeeded() = Unit
+    }
+
+    private val reoffer = object : Runnable {
+        override fun run() {
+            if (stopped || answered) return
+            offer?.let { sendSignal(it) }
+            for (c in iceCandidates) sendSignal(c)
+            reofferHandler.postDelayed(this, RE_OFFER_MS)
+        }
     }
 
     /** Pick the first available camera and start capturing + signaling (errors via [onError]). */
@@ -91,7 +115,10 @@ class CameraPeer(
                     peer.setLocalDescription(object : SdpObserver {
                         override fun onCreateSuccess(p0: SessionDescription?) = Unit
                         override fun onSetSuccess() {
-                            sendSignal(offerJson(sdp.type.canonicalForm(), sdp.description))
+                            val m = offerJson(sdp.type.canonicalForm(), sdp.description)
+                            offer = m
+                            sendSignal(m)
+                            reofferHandler.postDelayed(reoffer, RE_OFFER_MS)
                         }
                         override fun onCreateFailure(p0: String?) = Unit
                         override fun onSetFailure(p0: String?) = onError(p0 ?: "setLocalDescription failed")
@@ -111,6 +138,8 @@ class CameraPeer(
             val obj = JSONObject(json)
             when (obj.optString("type")) {
                 "answer" -> {
+                    answered = true
+                    reofferHandler.removeCallbacks(reoffer)
                     val sdp = obj.optJSONObject("sdp") ?: return
                     val desc = SessionDescription(
                         SessionDescription.Type.fromCanonicalForm(sdp.getString("type")),
@@ -129,7 +158,10 @@ class CameraPeer(
                         IceCandidate(c.optString("sdpMid", ""), c.getInt("sdpMLineIndex"), c.getString("candidate"))
                     )
                 }
-                "bye" -> stop("participant_left")
+                "bye" -> {
+                    stop("participant_left")
+                    onStopped("participant_left")
+                }
             }
         } catch (_: Exception) {
             // Ignore malformed signaling; the session is still running.
@@ -139,6 +171,8 @@ class CameraPeer(
     fun stop(reason: String) {
         if (stopped) return
         stopped = true
+        answered = true
+        reofferHandler.removeCallbacks(reoffer)
         runCatching { capturer?.stopCapture() }
         capturer?.dispose()
         capturer = null
@@ -153,6 +187,7 @@ class CameraPeer(
     }
 
     companion object {
+        private const val RE_OFFER_MS = 1000L
         private const val TRACK_ID = "camera"
         private const val STREAM_ID = "camera-stream"
         private const val CAM_WIDTH = 1280

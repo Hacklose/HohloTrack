@@ -11,6 +11,7 @@ export class Receiver {
   private ws: WebSocket | null = null;
   private pc: RTCPeerConnection | null = null;
   private closed = false;
+  private offerHandled = false;
   private onClosed: (reason: string) => void = () => {};
 
   /** Open the signaling WS and start negotiating once the Android peer's offer arrives. */
@@ -21,6 +22,7 @@ export class Receiver {
     onClosed: (reason: string) => void,
   ): void {
     this.closed = false;
+    this.offerHandled = false;
     this.onClosed = onClosed;
 
     const ws = new WebSocket(wsUrl(signalWsUrl));
@@ -83,6 +85,8 @@ export class Receiver {
     if (!pc || this.closed) return;
     const sdp = msg.sdp;
     if (!isObject(sdp) || typeof sdp.type !== 'string' || typeof sdp.sdp !== 'string') return;
+    if (this.offerHandled) return;
+    this.offerHandled = true;
     try {
       await pc.setRemoteDescription({ type: sdp.type as RTCSdpType, sdp: sdp.sdp });
       const answer = await pc.createAnswer();

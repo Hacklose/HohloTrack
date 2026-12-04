@@ -118,7 +118,11 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
         beginSession("screen") { onError ->
-            val peer = ScreenPeer(getApplication(), eglBase, peerFactory) { signalingClient.send(it) }
+            val peer = ScreenPeer(
+                getApplication(), eglBase, peerFactory,
+                sendSignal = { signalingClient.send(it) },
+                onStopped = { endSession(it) },
+            )
             peerHandleSignal = peer::handleSignal
             peerStop = peer::stop
             peer.start(projectionData, onError)
@@ -128,7 +132,11 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
     /** Start a camera session. */
     fun startCamera() {
         beginSession("camera") { onError ->
-            val peer = CameraPeer(getApplication(), eglBase, peerFactory) { signalingClient.send(it) }
+            val peer = CameraPeer(
+                getApplication(), eglBase, peerFactory,
+                sendSignal = { signalingClient.send(it) },
+                onStopped = { endSession(it) },
+            )
             peerHandleSignal = peer::handleSignal
             peerStop = peer::stop
             peer.start(onError)
@@ -138,7 +146,11 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
     /** Start a microphone session. */
     fun startMic() {
         beginSession("mic") { onError ->
-            val peer = AudioPeer(peerFactory) { signalingClient.send(it) }
+            val peer = AudioPeer(
+                peerFactory,
+                sendSignal = { signalingClient.send(it) },
+                onStopped = { endSession(it) },
+            )
             peerHandleSignal = peer::handleSignal
             peerStop = peer::stop
             peer.start(onError)
@@ -157,16 +169,26 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         val token = stored?.deviceToken
 
         // Invalidate any in-flight beginSession coroutine, then clear early so a late
-        // signaling onClose/onFailure callback cannot re-enter.
+        // signaling onClose/onFailure callback cannot re-enter. Thread-safe; keep synchronous.
         sessionEpoch.incrementAndGet()
         _state.value = _state.value.copy(activeSession = null)
 
-        peerStop?.invoke(reason)
+        val stopPeer = peerStop
         peerStop = null
         peerHandleSignal = null
 
-        runCatching { signalingClient.send(byeJson()) }
-        signalingClient.close()
+        // Peer disposal is thread-affine; endSession may be called from OkHttp/libwebrtc
+        // background threads. Marshal teardown to the main thread.
+        viewModelScope.launch(Dispatchers.Main.immediate) {
+            runCatching { stopPeer?.invoke(reason) }
+            runCatching { signalingClient.send(byeJson()) }
+            signalingClient.close()
+            SessionService.stop(getApplication())
+            TextCaptureService.instance?.sessionActive = false
+            TextCaptureService.instance?.dismissCaptureNotification()
+            TextCaptureService.instance?.signaling = {}
+            _state.value = _state.value.copy(log = _state.value.log + "session ended ($reason)")
+        }
 
         if (session != null && token != null && session.id.isNotEmpty()) {
             val serverReason = reason.takeIf { it in endReasons } ?: "system_stopped"
@@ -174,14 +196,6 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
                 withContext(Dispatchers.IO) { apiClient.endSession(s.serverUrl, token, session.id, serverReason) }
             }
         }
-
-        SessionService.stop(getApplication())
-
-        TextCaptureService.instance?.sessionActive = false
-        TextCaptureService.instance?.dismissCaptureNotification()
-        TextCaptureService.instance?.signaling = {}
-
-        _state.value = _state.value.copy(log = _state.value.log + "session ended ($reason)")
     }
 
     private fun beginSession(mode: String, startPeer: (onError: (String) -> Unit) -> Unit) {
@@ -273,8 +287,7 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     override fun onCleared() {
-        runCatching { peerStop?.invoke("system_stopped") }
-        runCatching { signalingClient.close() }
+        endSession("system_stopped")
         if (eglBaseLazy.isInitialized()) runCatching { eglBase.release() }
         if (peerFactoryLazy.isInitialized()) runCatching { peerFactory.dispose() }
         super.onCleared()
