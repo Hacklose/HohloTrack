@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cleartext HTTP to the LAN server is a conscious demo compromise, in release too.
+     The debug source set overrides this with its own demo config. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

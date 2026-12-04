@@ -165,10 +165,22 @@ private fun ConnectedScreen(
             Text("Android Device Companion", style = MaterialTheme.typography.headlineSmall)
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Устройство подключено", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        when (state.connectionState) {
+                            ConnectionState.CONNECTED -> "Устройство подключено"
+                            ConnectionState.CONNECTING -> "Подключение к серверу…"
+                            ConnectionState.DISCONNECTED -> "Нет связи с сервером"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                    )
                     Text("ID: ${state.deviceId}", style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        "Телеметрия передаётся на сервер. Управление сеансами (экран/камера/микрофон/текст) — в веб-панели.",
+                        when (state.connectionState) {
+                            ConnectionState.CONNECTED ->
+                                "Телеметрия передаётся на сервер. Управление сеансами (экран/камера/микрофон/текст) — в веб-панели."
+                            ConnectionState.CONNECTING -> "Устанавливаем связь с сервером для телеметрии…"
+                            ConnectionState.DISCONNECTED -> "Телеметрия не передаётся: нет связи с сервером."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }

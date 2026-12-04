@@ -23,24 +23,28 @@ import com.example.companion.pairing.sanitizeCode
 import com.example.companion.text.TextCaptureService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
 import org.webrtc.EglBase
 import org.webrtc.PeerConnectionFactory
+import java.time.Duration
 import java.util.concurrent.atomic.AtomicInteger
 
 data class ActiveSession(val id: String, val mode: String, val state: String)
 
 data class CompanionUiState(
-    val serverUrl: String = "http://192.168.1.100:8000",
+    val serverUrl: String = DEFAULT_SERVER_URL,
     val code: String = "",
     val pairing: Boolean = false,
     val error: String? = null,
     val deviceId: String? = null,
+    val connectionState: ConnectionState = ConnectionState.DISCONNECTED,
     val activeSession: ActiveSession? = null,
     val sessionError: String? = null,
     val log: List<String> = emptyList(),
@@ -49,10 +53,18 @@ data class CompanionUiState(
 /** Orchestrates pairing, telemetry transmission, and media sessions to the self-hosted server. */
 class CompanionViewModel(application: Application) : AndroidViewModel(application) {
     private val tokenStore = TokenStore(application)
-    private val apiClient = ApiClient()
+    private val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .callTimeout(Duration.ofSeconds(5))
+        .connectTimeout(Duration.ofSeconds(5))
+        .readTimeout(Duration.ofSeconds(5))
+        .build()
+    private val apiClient = ApiClient(httpClient)
     private val collector = SnapshotCollector(AndroidStatusSource(application))
     private val signalingClient = SignalingClient()
     private var stored: StoredToken? = tokenStore.load()
+
+    /** Handle of the periodic telemetry loop; cancelled before a new one is started. */
+    private var telemetryJob: Job? = null
 
     private val eglBaseLazy = lazy { EglBase.create() }
     private val eglBase: EglBase by eglBaseLazy
@@ -82,11 +94,27 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         "permission_lost", "system_stopped", "revoked", "connection_lost",
     )
 
-    private val _state = MutableStateFlow(CompanionUiState(deviceId = stored?.deviceId))
+    private val _state = MutableStateFlow(
+        CompanionUiState(
+            serverUrl = tokenStore.loadServerUrl() ?: DEFAULT_SERVER_URL,
+            deviceId = stored?.deviceId,
+            connectionState = if (stored?.serverUrl != null) ConnectionState.CONNECTING else ConnectionState.DISCONNECTED,
+        )
+    )
     val state: StateFlow<CompanionUiState> = _state.asStateFlow()
+
+    init {
+        // Resume the periodic telemetry loop after a restart (stored token + persisted URL).
+        val token = stored
+        val url = token?.serverUrl
+        if (token != null && url != null) {
+            startTelemetry(url, token.deviceToken)
+        }
+    }
 
     fun onUrlChange(url: String) {
         _state.value = _state.value.copy(serverUrl = url)
+        tokenStore.saveServerUrl(url)
     }
 
     fun onCodeChange(code: String) {
@@ -107,15 +135,22 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
                 _state.value = _state.value.copy(pairing = false, error = "Не удалось привязать (проверьте адрес сервера и код)")
                 return@launch
             }
-            tokenStore.save(claim.deviceId, claim.deviceToken)
-            stored = StoredToken(claim.deviceId, claim.deviceToken)
+            tokenStore.save(claim.deviceId, claim.deviceToken, s.serverUrl)
+            stored = StoredToken(claim.deviceId, claim.deviceToken, s.serverUrl)
             startTelemetry(s.serverUrl, claim.deviceToken)
             _state.value = _state.value.copy(pairing = false, deviceId = claim.deviceId, error = null)
         }
     }
 
     private fun startTelemetry(baseUrl: String, token: String) {
-        SnapshotSender(baseUrl).startPeriodic(viewModelScope, token, collector::collect)
+        telemetryJob?.cancel()
+        _state.value = _state.value.copy(connectionState = ConnectionState.CONNECTING)
+        telemetryJob = SnapshotSender(baseUrl, httpClient).startPeriodic(
+            scope = viewModelScope,
+            token = token,
+            snapshot = collector::collect,
+            onResult = { ok -> _state.value = _state.value.copy(connectionState = nextConnectionState(ok)) },
+        )
     }
 
     /** Start a screen session from the MediaProjection permission result (Task 4 wiring). */
