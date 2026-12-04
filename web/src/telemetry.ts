@@ -35,7 +35,7 @@ function isObject(v: unknown): v is Record<string, unknown> {
 
 /** Narrow a `DeviceDiagnostic` into display labels. Never throws; never emits NaN/undefined%. */
 export function normalizeDevice(raw: DeviceDiagnostic): DeviceView {
-  const online = raw.active_session != null || raw.latest_snapshot != null;
+  const online = raw.online === true;
 
   const snapshot = isObject(raw.latest_snapshot) ? raw.latest_snapshot : null;
 
@@ -51,4 +51,30 @@ export function normalizeDevice(raw: DeviceDiagnostic): DeviceView {
   }
 
   return { online, batteryLabel, networkLabel: network };
+}
+
+/** Format a single session event (`{kind, payload}`) into a journal line. Never throws. */
+export function eventText(e: unknown): string {
+  if (!isObject(e)) return String(e);
+  const kind = typeof e.kind === 'string' ? e.kind : '';
+  const payload = e.payload;
+  let p = '';
+  if (typeof payload === 'string') p = payload;
+  else if (payload != null) p = JSON.stringify(payload);
+  return p ? `${kind}: ${p}` : kind;
+}
+
+/** Journal lines are derived ONLY from technical session events — captured text is never included. */
+export function journalEntries(events: unknown[]): string[] {
+  return events.map(eventText);
+}
+
+/** Append `item` to `list`, keeping only the last `cap` entries (oldest dropped first). */
+export function pushCapped<T>(list: readonly T[], item: T, cap = 200): T[] {
+  if (list.length >= cap) {
+    const keep = list.slice(list.length - (cap - 1));
+    keep.push(item);
+    return keep;
+  }
+  return [...list, item];
 }

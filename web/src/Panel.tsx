@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { diagnostics, endSession, signalUrl, type DeviceDiagnostic, type Diagnostics } from './api';
-import { normalizeDevice } from './telemetry';
+import { journalEntries, normalizeDevice, pushCapped } from './telemetry';
 import { Receiver } from './webrtc';
 
 export type PanelProps = {
@@ -9,6 +9,8 @@ export type PanelProps = {
   onLogout: () => void;
 };
 
+type TextEntry = { id: number; text: string };
+
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null;
 }
@@ -16,6 +18,7 @@ function isObject(v: unknown): v is Record<string, unknown> {
 function sessionMode(device: DeviceDiagnostic): string | null {
   const s = device.active_session;
   if (!isObject(s)) return null;
+  if (s.state !== 'active') return null;
   return typeof s.mode === 'string' ? s.mode : null;
 }
 
@@ -44,16 +47,6 @@ function findActiveSession(devices: DeviceDiagnostic[]): ActiveSession | null {
     if (s !== null) return s;
   }
   return null;
-}
-
-function eventText(e: unknown): string {
-  if (!isObject(e)) return String(e);
-  const kind = typeof e.kind === 'string' ? e.kind : '';
-  const payload = e.payload;
-  let p = '';
-  if (typeof payload === 'string') p = payload;
-  else if (payload != null) p = JSON.stringify(payload);
-  return p ? `${kind}: ${p}` : kind;
 }
 
 function MediaTile({ title, active, children }: { title: string; active: boolean; children?: ReactNode }) {
@@ -92,28 +85,44 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
   const [data, setData] = useState<Diagnostics | null>(null);
   const [failed, setFailed] = useState(false);
   const [stream, setStream] = useState<MediaStream | null>(null);
-  const [textLog, setTextLog] = useState<string[]>([]);
-  const [textEvents, setTextEvents] = useState<string[]>([]);
+  const [textLog, setTextLog] = useState<TextEntry[]>([]);
+  const [textEvents, setTextEvents] = useState<TextEntry[]>([]);
   const [closedReason, setClosedReason] = useState<string | null>(null);
   const receiverRef = useRef<Receiver | null>(null);
+  const textSeqRef = useRef(0);
 
   useEffect(() => {
     let active = true;
+    let inflight = false;
+    let timer: number | null = null;
+
     async function poll() {
-      const d = await diagnostics(baseUrl, token);
-      if (!active) return;
-      if (d === null) {
-        setFailed(true);
-      } else {
-        setData(d);
-        setFailed(false);
+      if (inflight) return;
+      inflight = true;
+      try {
+        const r = await diagnostics(baseUrl, token);
+        if (!active) return;
+        if (r.status === 'unauthorized') {
+          onLogout();
+          return;
+        }
+        if (r.status === 'error') {
+          setFailed(true);
+        } else {
+          setData(r.data);
+          setFailed(false);
+        }
+      } finally {
+        inflight = false;
+      }
+      if (active) {
+        timer = window.setTimeout(() => { void poll(); }, 5000);
       }
     }
     void poll();
-    const id = window.setInterval(() => { void poll(); }, 5000);
     return () => {
       active = false;
-      window.clearInterval(id);
+      if (timer !== null) window.clearTimeout(timer);
     };
   }, [baseUrl, token]);
 
@@ -138,13 +147,15 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
       signalUrl(baseUrl, activeSessionId, token),
       (s) => setStream(s),
       (t) => {
-        setTextLog((prev) => [...prev, t]);
-        setTextEvents((prev) => [...prev, t]);
+        const entry: TextEntry = { id: textSeqRef.current++, text: t };
+        setTextLog((prev) => pushCapped(prev, entry, 200));
+        setTextEvents((prev) => pushCapped(prev, entry, 200));
       },
       (reason) => {
         setClosedReason(reason);
         setStream(null);
         setTextLog([]);
+        setTextEvents([]);
       },
     );
     return () => {
@@ -172,7 +183,11 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
         </div>
       </header>
 
-      {failed && data === null && <p role="alert" className="panel-error">Ошибка получения данных</p>}
+      {failed && (
+        <p role="alert" className="panel-error">
+          {data === null ? 'Ошибка получения данных' : 'Связь потеряна'}
+        </p>
+      )}
       {closedReason !== null && <p role="status" className="placeholder">{closedReason}</p>}
 
       <section className="devices" aria-label="Устройства">
@@ -215,8 +230,8 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
             <p className="placeholder">нет данных</p>
           ) : (
             <ul>
-              {textLog.map((t, i) => (
-                <li key={i}>{t}</li>
+              {textLog.map((e) => (
+                <li key={e.id}>{e.text}</li>
               ))}
             </ul>
           )}
@@ -236,15 +251,12 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
         </article>
         <article className="tile">
           <h3>Журнал</h3>
-          {events.length === 0 && textEvents.length === 0 ? (
+          {events.length === 0 ? (
             <p className="placeholder">пусто</p>
           ) : (
             <ul>
-              {events.map((e, i) => (
-                <li key={`ev-${i}`}>{eventText(e)}</li>
-              ))}
-              {textEvents.map((t, i) => (
-                <li key={`tx-${i}`}>{t}</li>
+              {journalEntries(events).map((line, i) => (
+                <li key={`ev-${i}`}>{line}</li>
               ))}
             </ul>
           )}

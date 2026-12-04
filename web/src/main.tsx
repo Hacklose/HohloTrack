@@ -8,7 +8,7 @@ import './style.css';
 const BASE_URL_KEY = 'companion.base_url';
 
 function loadBaseUrl(): string | null {
-  return localStorage.getItem(BASE_URL_KEY);
+  return localStorage.getItem(BASE_URL_KEY) ?? window.origin;
 }
 
 function saveBaseUrl(url: string): void {

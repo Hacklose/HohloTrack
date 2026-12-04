@@ -15,6 +15,8 @@ export type Device = {
 };
 
 export type DeviceDiagnostic = Device & {
+  /** Server-computed freshness flag (30s TTL on last_seen_at/collected_at). Optional for defensive parsing. */
+  online?: boolean;
   latest_snapshot: unknown;
   active_session: unknown;
 };
@@ -23,6 +25,12 @@ export type Diagnostics = {
   devices: DeviceDiagnostic[];
   events: unknown[];
 };
+
+/** Result of a diagnostics poll: success, an auth failure (→ logout), or any other failure. */
+export type DiagnosticsResult =
+  | { status: 'ok'; data: Diagnostics }
+  | { status: 'unauthorized' }
+  | { status: 'error' };
 
 /** Join a base URL (trailing slash tolerated) and an absolute path. */
 export function apiUrl(baseUrl: string, path: string): string {
@@ -85,6 +93,7 @@ export function parseDiagnostics(json: string): Diagnostics | null {
       id: item.id,
       label: item.label,
       last_seen_at: item.last_seen_at as string | null,
+      online: typeof item.online === 'boolean' ? item.online : undefined,
       latest_snapshot: item.latest_snapshot,
       active_session: item.active_session,
     });
@@ -125,17 +134,27 @@ export async function listDevices(baseUrl: string, token: string): Promise<Devic
   }
 }
 
-/** GET /api/v1/diagnostics (Bearer web token). */
-export async function diagnostics(baseUrl: string, token: string): Promise<Diagnostics | null> {
+/** GET /api/v1/diagnostics (Bearer web token).
+ *  Distinguishes success, 401 (auth expired/revoked → caller logs out), and any other failure. */
+export async function diagnostics(baseUrl: string, token: string): Promise<DiagnosticsResult> {
+  let res: Response;
   try {
-    const res = await fetch(apiUrl(baseUrl, '/api/v1/diagnostics'), {
+    res = await fetch(apiUrl(baseUrl, '/api/v1/diagnostics'), {
       headers: { Authorization: 'Bearer ' + token },
     });
-    const text = await jsonOrNull(res);
-    return text === null ? null : parseDiagnostics(text);
   } catch {
-    return null;
+    return { status: 'error' };
   }
+  if (res.status === 401) return { status: 'unauthorized' };
+  if (!res.ok) return { status: 'error' };
+  let text: string;
+  try {
+    text = await res.text();
+  } catch {
+    return { status: 'error' };
+  }
+  const parsed = parseDiagnostics(text);
+  return parsed === null ? { status: 'error' } : { status: 'ok', data: parsed };
 }
 
 /** POST /api/v1/support-sessions/{sessionId}/end (Bearer token, JSON body {reason}). */
