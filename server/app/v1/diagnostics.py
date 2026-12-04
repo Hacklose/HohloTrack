@@ -11,7 +11,8 @@ from app.v1 import auth, sessions, storage
 router = APIRouter(prefix="/api/v1", tags=["v1-diagnostics"])
 
 # A device is "online" when its freshest activity anchor is within this window.
-ONLINE_TTL_SECONDS = 30
+# Invariant: ONLINE_TTL_SECONDS must be >= 2x the Android SnapshotSender intervalMs (30s), so a live device never flickers offline due to post latency.
+ONLINE_TTL_SECONDS = 60
 
 
 def _is_online(last_seen_at, collected_at) -> bool:

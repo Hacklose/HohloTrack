@@ -162,6 +162,44 @@ def test_online_expires_after_ttl(monkeypatch):
     main.app.dependency_overrides.clear()
 
 
+def test_online_stays_up_at_35s_offline_at_61s(monkeypatch):
+    # Regression for the Android telemetry cadence: SnapshotSender posts every
+    # 30s, so last_seen_at/collected_at can age to ~35s (interval + latency)
+    # before the next post. At TTL 30 that flips a live device to offline every
+    # cycle; TTL 60 (2x the interval) keeps it online, and it must still go
+    # offline once the window is actually exceeded (61s).
+    now = datetime.now(timezone.utc)
+    live = now - timedelta(seconds=35)
+    expired = now - timedelta(seconds=61)
+
+    monkeypatch.setattr(storage, "list_devices", lambda pid: [
+        {"id": "live", "label": "Live", "last_seen_at": live},
+        {"id": "live-snapshot", "label": "LiveSnapshot", "last_seen_at": None},
+        {"id": "expired", "label": "Expired", "last_seen_at": expired},
+    ])
+    snapshots = {
+        "live": {"id": "t1", "battery_percent": 10, "charging": None, "network": "wifi", "collected_at": live},
+        "live-snapshot": {"id": "t2", "battery_percent": 10, "charging": None, "network": "wifi", "collected_at": live},
+        "expired": {"id": "t3", "battery_percent": 10, "charging": None, "network": "wifi", "collected_at": expired},
+    }
+    monkeypatch.setattr(storage, "latest_telemetry", lambda did: snapshots[did])
+    monkeypatch.setattr(storage, "list_sessions", lambda pid: [])
+    monkeypatch.setattr(storage, "list_events", lambda sid, limit=20: [])
+    main.app.dependency_overrides[auth.require_web] = lambda: {
+        "kind": "web", "device_id": None, "participant_id": "p1",
+    }
+
+    client = TestClient(main.app)
+    data = client.get("/api/v1/diagnostics").json()
+    online = {d["id"]: d["online"] for d in data["devices"]}
+    assert online == {
+        "live": True,
+        "live-snapshot": True,
+        "expired": False,
+    }
+    main.app.dependency_overrides.clear()
+
+
 # --- Real-PostgreSQL integration tests (skip when no DB is reachable). ---
 
 
