@@ -1,7 +1,7 @@
 // WebRTC receiver lifecycle for the web panel: opens the signaling WS, answers the
 // Android peer's offer, forwards its media stream and text, and idempotently reports
 // closure. DOM-only (WebSocket / RTCPeerConnection) — not in the test tsc list.
-import { answerJson, closeCodeMessage, iceJson } from './signal';
+import { answerJson, closeCodeMessage, iceJson, inboundCloseReason, wsUrl } from './signal';
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null;
@@ -23,7 +23,7 @@ export class Receiver {
     this.closed = false;
     this.onClosed = onClosed;
 
-    const ws = new WebSocket(signalWsUrl);
+    const ws = new WebSocket(wsUrl(signalWsUrl));
     this.ws = ws;
 
     ws.onopen = () => {
@@ -61,9 +61,11 @@ export class Receiver {
         case 'text':
           if (typeof msg.data === 'string') onText(msg.data);
           break;
-        case 'bye':
-          this.stop('participant_left');
+        case 'bye': {
+          const reason = inboundCloseReason(String(msg.type));
+          if (reason !== null) this.stop(reason);
           break;
+        }
       }
     };
 

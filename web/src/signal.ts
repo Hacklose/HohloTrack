@@ -24,3 +24,16 @@ export function closeCodeMessage(code: number): string {
   if (code === 4004) return 'Сеанс недоступен';
   return `Соединение закрыто (код ${code})`;
 }
+
+/** Map an HTTP(S) URL to the WebSocket scheme the browser `WebSocket` constructor accepts.
+ *  http:→ws:, https:→wss:; ws:/wss:/anything else is left unchanged. */
+export function wsUrl(url: string): string {
+  if (url.startsWith('http://')) return 'ws://' + url.slice('http://'.length);
+  if (url.startsWith('https://')) return 'wss://' + url.slice('https://'.length);
+  return url;
+}
+
+/** Map an inbound signaling `type` to the `onClosed` reason; only `bye` closes the receiver. */
+export function inboundCloseReason(type: string): string | null {
+  return type === 'bye' ? 'participant_left' : null;
+}
