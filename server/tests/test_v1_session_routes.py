@@ -23,7 +23,11 @@ def session_api(monkeypatch):
 
     def create_session(session_id, device_id, participant_id, mode):
         for row in state["sessions"].values():
-            if row["device_id"] == device_id and row["state"] != "ended":
+            if (
+                row["device_id"] == device_id
+                and row["mode"] == mode
+                and row["state"] != "ended"
+            ):
                 return None
         row = {
             "id": session_id, "device_id": device_id, "participant_id": participant_id,
@@ -56,8 +60,12 @@ def session_api(monkeypatch):
     def record_event(session_id, kind, payload):
         state.setdefault("events", []).append((session_id, kind, payload))
 
+    def list_devices(participant_id):
+        return [{"id": "d1", "label": "T", "last_seen_at": NOW}]
+
     for name, fn in {
         "create_session": create_session,
+        "list_devices": list_devices,
         "get_session": get_session,
         "transition_session": transition_session,
         "end_session_if_active": end_session_if_active,
@@ -157,19 +165,22 @@ def test_end_then_activate_conflict_409(session_api, monkeypatch):
     assert state["sessions"][sid]["state"] == "ended"
 
 
-def test_single_active_session_per_device(session_api):
+def test_single_active_session_per_mode(session_api):
     client, _ = session_api
     r1 = client.post("/api/v1/devices/me/support-sessions", json={"mode": "screen"})
     assert r1.status_code == 201
 
     r2 = client.post("/api/v1/devices/me/support-sessions", json={"mode": "camera"})
-    assert r2.status_code == 409
-
-    sid = r1.json()["id"]
-    client.post(f"/api/v1/support-sessions/{sid}/end", json={"reason": "user_stopped"})
+    assert r2.status_code == 201
 
     r3 = client.post("/api/v1/devices/me/support-sessions", json={"mode": "camera"})
-    assert r3.status_code == 201
+    assert r3.status_code == 409
+
+    sid = r2.json()["id"]
+    client.post(f"/api/v1/support-sessions/{sid}/end", json={"reason": "user_stopped"})
+
+    r4 = client.post("/api/v1/devices/me/support-sessions", json={"mode": "camera"})
+    assert r4.status_code == 201
 
 
 def test_lifecycle_events_recorded(session_api):
@@ -193,7 +204,7 @@ def test_db_down_returns_503(monkeypatch):
         raise DatabaseUnavailable("db down")
 
     monkeypatch.setattr(storage, "create_session", boom)
-    main.app.dependency_overrides[auth.require_device] = lambda: {
+    main.app.dependency_overrides[auth.require_token] = lambda: {
         "kind": "device", "device_id": "d1", "participant_id": "p1",
     }
     client = TestClient(main.app, raise_server_exceptions=False)
@@ -272,3 +283,24 @@ def test_create_session_concurrent_single_active(pg):
         assert created[0]["device_id"] == device_id
     finally:
         _cleanup_participant(participant_id)
+
+
+def test_control_runs_alongside_screen(session_api):
+    client, _ = session_api
+    r = client.post("/api/v1/devices/me/support-sessions", json={"mode": "screen"})
+    assert r.status_code == 201
+    r = client.post("/api/v1/devices/me/support-sessions", json={"mode": "control"})
+    assert r.status_code == 201
+    r = client.post("/api/v1/devices/me/support-sessions", json={"mode": "screen"})
+    assert r.status_code == 409
+
+
+def test_panel_creates_session_for_its_device(session_api):
+    client, _ = session_api
+    main.app.dependency_overrides[auth.require_token] = lambda: {
+        "kind": "web", "device_id": None, "participant_id": "p1",
+    }
+    r = client.post("/api/v1/devices/me/support-sessions", json={"mode": "screen"})
+    assert r.status_code == 201
+    assert r.json()["device_id"] == "d1"
+    assert r.json()["participant_id"] == "p1"

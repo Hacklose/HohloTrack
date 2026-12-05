@@ -82,11 +82,12 @@ def _ensure_schema(conn) -> None:
         payload jsonb,
         created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
     )""")
-    # B8: at most one non-ended session per device. The index is the real
+    # B8: at most one non-ended session per (device, mode). The index is the real
     # concurrency guarantee (the WHERE NOT EXISTS guard is only a fast path).
+    conn.execute("DROP INDEX IF EXISTS v1_support_sessions_one_active_per_device")
     conn.execute(
-        "CREATE UNIQUE INDEX IF NOT EXISTS v1_support_sessions_one_active_per_device "
-        "ON v1_support_sessions (device_id) WHERE state != 'ended'"
+        "CREATE UNIQUE INDEX IF NOT EXISTS v1_support_sessions_one_active_per_device_mode "
+        "ON v1_support_sessions (device_id, mode) WHERE state != 'ended'"
     )
 
 
@@ -267,10 +268,10 @@ def create_session(session_id: str, device_id: str, participant_id: str, mode: s
                 "INSERT INTO v1_support_sessions (id, device_id, participant_id, mode, state) "
                 "SELECT %s, %s, %s, %s, 'draft' "
                 "WHERE NOT EXISTS ("
-                "  SELECT 1 FROM v1_support_sessions WHERE device_id = %s AND state != 'ended'"
+                "  SELECT 1 FROM v1_support_sessions WHERE device_id = %s AND mode = %s AND state != 'ended'"
                 ") "
                 f"RETURNING {_SESSION_COLUMNS}",
-                (session_id, device_id, participant_id, mode, device_id),
+                (session_id, device_id, participant_id, mode, device_id, mode),
             ).fetchone()
         except psycopg.errors.UniqueViolation:
             # The partial unique index closed the race: another session is already active.

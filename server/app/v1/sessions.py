@@ -1,6 +1,6 @@
 """Support-session state machine (pure logic, no I/O)."""
 
-MODES = frozenset({"screen", "camera", "mic"})
+MODES = frozenset({"screen", "camera", "mic", "control"})
 STATES = ("draft", "awaiting_consent", "connecting", "active", "ended")
 # A session is only "active" once the device has actually started connecting
 # or streaming: a draft / awaiting_consent row is NOT an active session.

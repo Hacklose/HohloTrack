@@ -39,12 +39,19 @@ def _now() -> datetime:
 
 
 @router.post("/devices/me/support-sessions", status_code=201, response_model=SessionResponse)
-def create_session(req: CreateSessionRequest, token: dict = Depends(auth.require_device)) -> SessionResponse:
+def create_session(req: CreateSessionRequest, token: dict = Depends(auth.require_token)) -> SessionResponse:
     if req.mode not in sessions.MODES:
         raise HTTPException(422, "Invalid mode")
-    row = storage.create_session(str(uuid4()), token["device_id"], token["participant_id"], req.mode)
+    device_id = token.get("device_id")
+    if device_id is None:
+        # A web token owns its participant's devices, not one device: take the first.
+        owned = storage.list_devices(token["participant_id"])
+        if not owned:
+            raise HTTPException(409, "Participant has no paired device")
+        device_id = owned[0]["id"]
+    row = storage.create_session(str(uuid4()), device_id, token["participant_id"], req.mode)
     if row is None:
-        raise HTTPException(409, "Device already has an active support session")
+        raise HTTPException(409, f"Device already has an active {req.mode} session")
     return SessionResponse(**row)
 
 
