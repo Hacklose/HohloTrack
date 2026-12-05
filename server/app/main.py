@@ -10,6 +10,7 @@ from pydantic import BaseModel
 
 from app.database import DatabaseUnavailable, check_database
 from app.v1 import sessions, storage
+from app.v1.channel import router as v1_channel_router
 from app.v1.diagnostics import router as v1_diagnostics_router
 from app.v1.routes import router as v1_router
 from app.v1.session_routes import router as v1_session_router
@@ -51,6 +52,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Android Device Companion API", version="0.1.0", lifespan=lifespan)
 app.include_router(v1_router)
 app.include_router(v1_telemetry_router)
+app.include_router(v1_channel_router)
 app.include_router(v1_session_router)
 app.include_router(v1_signaling_router)
 app.include_router(v1_diagnostics_router)

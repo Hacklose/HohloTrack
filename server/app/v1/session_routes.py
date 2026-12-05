@@ -7,7 +7,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from app.v1 import auth, sessions, storage
+from app.v1 import auth, channel, sessions, storage
 
 router = APIRouter(prefix="/api/v1", tags=["v1-sessions"])
 
@@ -39,7 +39,7 @@ def _now() -> datetime:
 
 
 @router.post("/devices/me/support-sessions", status_code=201, response_model=SessionResponse)
-def create_session(req: CreateSessionRequest, token: dict = Depends(auth.require_token)) -> SessionResponse:
+async def create_session(req: CreateSessionRequest, token: dict = Depends(auth.require_token)) -> SessionResponse:
     if req.mode not in sessions.MODES:
         raise HTTPException(422, "Invalid mode")
     device_id = token.get("device_id")
@@ -52,6 +52,10 @@ def create_session(req: CreateSessionRequest, token: dict = Depends(auth.require
     row = storage.create_session(str(uuid4()), device_id, token["participant_id"], req.mode)
     if row is None:
         raise HTTPException(409, f"Device already has an active {req.mode} session")
+    # Tell the device's persistent channel to join this session by its id.
+    await channel.manager.push(
+        device_id, "device", {"type": "session", "id": row["id"], "mode": row["mode"]},
+    )
     return SessionResponse(**row)
 
 
