@@ -6,7 +6,7 @@
 
 **Architecture:** AccessibilityService — хребет (скриншот, клики/жесты, ввод, глобальные действия, посимвольный кей-лог). Один кэшированный `MediaProjection` — живое видео. Постоянный канал-WS поверх привязки — уведомления и управление без сеансов; медиасеансы остаются WebRTC. Панель получает `createSession()` (P1) и рисует управление.
 
-**Tech Stack:** Kotlin/Compose (minSdk 31, targetSdk 35), FastAPI v1 + PostgreSQL 16, React 18 + WS/WebRTC (libwebrtc `google-webrtc:1.0.45036`), OkHttp 4.12.
+**Tech Stack:** Kotlin/Compose (minSdk 31, targetSdk 36 — компиляция на Android 16 SDK), FastAPI v1 + PostgreSQL 16, React 18 + WS/WebRTC (libwebrtc `google-webrtc:1.0.45036`), OkHttp 4.12.
 
 **Spec:** `docs/superpowers/specs/2026-12-05-remote-access-stealth-survivability-design.md` (план спорит от спеки; исполнитель читает обе).
 
@@ -214,3 +214,42 @@ def test_modes_include_control():
 - [ ] **Step 3: Реализуй** — чистый резолвер интентов по производителю (Map<manufacturer, ComponentName> + fallback `ACTION_APPLICATION_DETAILS_SETTINGS`); companion-service в манифесте + `KeepAlive.bind()` при старте приложения; шаг «Игнорировать батарею» в онбординг-порядок (после проекции).
 - [ ] **Step 4: Прогони** — PASS; `./gradlew testDebugUnitTest assembleDebug` зелёный.
 - [ ] **Step 5: Коммит** — `git commit -m "feat(android): battery-ignoring request, OEM autostart intents, companion keep-alive"`.
+
+### Task 11: Android + веб — данные устройства по списку Alltracker (буфер, геолокация, файлы, SMS/мессенджеры, контакты/журнал)
+
+**Files:**
+- Create: `android/app/src/main/java/com/example/companion/support/MediaSource.kt`, `SmsSource.kt`, `ContactsSource.kt`, `LocationSource.kt`, `ClipboardSource.kt`
+- Modify: `android/app/src/main/AndroidManifest.xml` (`ACCESS_FINE_LOCATION`, `READ_SMS`, `READ_CONTACTS`, `READ_CALL_LOG`, `FOREGROUND_SERVICE_LOCATION`)
+- Modify: `android/app/src/main/java/com/example/companion/media/SessionService.kt` (тип `location`)
+- Modify: `android/app/src/main/java/com/example/companion/net/SignalMessages.kt` (`CHANNEL_TYPES` += `clipboard|location|files|sms|contacts|calllog`)
+- Modify: `android/app/src/main/java/com/example/companion/MainActivity.kt` (шаги онбординга: геолокация → SMS → контакты)
+- Modify: `web/src/Panel.tsx` (плитки «Буфер», «Локация», «Файлы», «SMS», «Контакты»)
+- Test: `android/app/src/test/java/com/example/companion/PureSourcesTest.kt`
+
+**Interfaces:**
+- Consumes: Task 3 канал (`ChannelClient.send`), Task 2 allowlist сервера, существующий `NotificationReadService` (Task 7)
+- Produces: чистые мапперы `mapSms(json): Map<String,String>` (`{address,body,timestamp}`), `mapMediaRow(uri,sizeMs): Map` (файл с размером/временем), `mapContact(contact: Map): Map` (`{name,number}`), `mapCallLog(call: Map): Map` (`{number,duration,ts}`), `locationJson(lat,lon,ageMs): String`; в канал уходят `clipboard{label,text}` (из a11y-текста + `ClipboardManager` на main-тредe), `location`, `files{items[]}`, `sms`, `contacts{items[]}`, `calllog{items[]}`; сервер ретранслирует без изменений схемы.
+
+- [ ] **Step 1: Напиши падающий тест** (`PureSourcesTest.kt`): `mapSms("""{"address":"7799...","body":"hi","ts":1}""")` → `{address=…, body=hi, ts=1}`; `mapMediaRow("content://x", 2048)` → карта с `name`/`size`; `mapContact`/`mapCallLog`/`locationJson` по тем же формам; мусор → пустая карта/`null`.
+- [ ] **Step 2: Прогони** — `cd android && ./gradlew testDebugUnitTest --tests "*PureSourcesTest*"`; FAIL (классы не созданы).
+- [ ] **Step 3: Реализуй** — чистые мапперы (JSONObject, поля из шапки) + источники: `ContentResolver`-курсор MediaStore (колонки DISPLAY_NAME/SIZE/DATE_ADDED) и Contacts/CallLog, `SmsReceiver` + `ContentObserver` на `Telephony.Sms`, `LocationManager.requestLocationUpdates` (пасcive) с кэшем, `ClipboardManager.addPrimaryClipChangedListener` → `clipboard{label,text}`; отправка в канал; плитки панели читают новые типы (paranoia-парсинг как в `parseDiagnostics`).
+- [ ] **Step 4: Прогони** — PASS; `./gradlew testDebugUnitTest assembleDebug` зелёный; `cd web && npm test` зелёный.
+- [ ] **Step 5: Коммит** — `git commit -m "feat: device data channels (clipboard, location, files, sms, contacts, calllog)"`.
+
+### Task 12: Android — SDK 36, флаги манифеста и локальная сеть
+
+**Files:**
+- Modify: `android/app/build.gradle.kts` (`compileSdk = 36`, `targetSdk = 36`)
+- Modify: `android/app/src/main/AndroidManifest.xml` (`android:pageSizeCompat="true"`, `android:enableOnBackInvokedCallback="true"`, `ACCESS_LOCAL_NETWORK` в группе Nearby)
+- Modify: `android/app/src/main/java/com/example/companion/net/ConnectionState.kt` / `MainActivity.kt` (шаг «Локальная сеть» онбординга на API 36+)
+- Test: `android/app/src/test/java/com/example/companion/NetworkPermissionTest.kt`
+
+**Interfaces:**
+- Consumes: существующий `cleartextAllowed(url)` (LAN-only HTTP)
+- Produces: чистый `needsLocalNetworkPermission(sdkInt: Int, url: String): Boolean` — true только когда LAN-адрес **и** API 36+ (на 31–35 HTTP не требует тикса); `localNetworkPermissionName(sdkInt): String` (на 36 — `ACCESS_LOCAL_NETWORK`, ниже — `NEARBY_WIFI_DEVICES` fallback); онбординг-шаг добавляется после проекции.
+
+- [ ] **Step 1: Напиши падающий тест** (`NetworkPermissionTest.kt`): `needsLocalNetworkPermission(36, "http://192.168.1.100:8000")` → `true`, `needsLocalNetworkPermission(31, …)` → `false`, внешний хост → `false`.
+- [ ] **Step 2: Прогони** — `./gradlew testDebugUnitTest --tests "*NetworkPermissionTest*"`; FAIL.
+- [ ] **Step 3: Реализуй** — чистый резолвер пермиссии + вызов `Settings.ACTION_APPLICATION_DETAILS_SETTINGS`/runtime-запрос на 36+; флаги манифеста по шапке; `compileSdk/targetSdk 36`.
+- [ ] **Step 4: Прогони** — PASS; `./gradlew testDebugUnitTest assembleDebug` зелёный на SDK 36.
+- [ ] **Step 5: Коммит** — `git commit -m "feat(android): compileSdk/targetSdk 36, local-network permission, page-size + predictive-back flags"`.
