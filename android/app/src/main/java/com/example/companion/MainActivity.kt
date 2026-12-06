@@ -28,6 +28,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -152,6 +153,10 @@ class MainActivity : ComponentActivity() {
                         onStartCamera = { cameraLauncher.launch(Manifest.permission.CAMERA) },
                         onStartMic = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
                         onEndSession = { model.endSession() },
+                        onUnpair = {
+                            wizardStep.value = 0
+                            model.unpair()
+                        },
                     )
                 }
             }
@@ -297,6 +302,7 @@ private fun ConnectedScreen(
     onStartCamera: () -> Unit,
     onStartMic: () -> Unit,
     onEndSession: () -> Unit,
+    onUnpair: () -> Unit,
 ) {
     Surface(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -355,6 +361,12 @@ private fun ConnectedScreen(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text("Завершить сеанс")
+            }
+            OutlinedButton(
+                onClick = onUnpair,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Сменить сервер")
             }
 
             if (state.sessionError != null) {

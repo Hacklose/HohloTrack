@@ -78,6 +78,17 @@ fun CompanionUiState.clearedForAuthError(): CompanionUiState = copy(
     error = "Привязка устарела — привяжите устройство заново",
 )
 
+/** User-initiated unpair: forget the token and land back on the pairing screen for a new server. */
+fun CompanionUiState.unpaired(): CompanionUiState = copy(
+    deviceId = null,
+    connectionState = ConnectionState.DISCONNECTED,
+    activeSession = null,
+    sessionError = null,
+    joinScreen = null,
+    pairing = false,
+    error = null,
+)
+
 /** Orchestrates pairing, telemetry transmission, and media sessions to the self-hosted server. */
 class CompanionViewModel(application: Application) : AndroidViewModel(application) {
     private val tokenStore = TokenStore(application)
@@ -207,6 +218,14 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
                     _state.value = _state.value.copy(pairing = false, error = "Не удалось привязать (проверьте адрес сервера и код)")
             }
         }
+    }
+
+    /** Forget the stored token, drop the pairing channel and land back on the pairing screen. */
+    fun unpair() {
+        tokenStore.clear()
+        stored = null
+        channelClient.close()
+        _state.value = _state.value.unpaired()
     }
 
     private fun startTelemetry(baseUrl: String, token: String) {
