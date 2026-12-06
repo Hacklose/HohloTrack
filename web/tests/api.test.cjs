@@ -1,6 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {apiUrl, signalUrl, parsePair, parseDiagnostics, diagnostics} = require('../.test-build/api.js');
+const {apiUrl, signalUrl, parsePair, parseDiagnostics, diagnostics, createSession, parseSession} = require('../.test-build/api.js');
 
 async function withFetch(stub, fn) {
   const original = globalThis.fetch;
@@ -55,4 +55,25 @@ test('test_401_triggers_logout', async () => {
     () => diagnostics('http://h', 'tok'),
   );
   assert.deepEqual(result, { status: 'unauthorized' });
+});
+
+test('test_createSession_posts_mode_with_bearer', async () => {
+  const r = await withFetch(
+    async () => new Response('{"id":"s1","device_id":"d1","mode":"screen","state":"draft"}', { status: 201 }),
+    () => createSession('http://h', 'tok', 'screen'),
+  );
+  assert.equal(r.id, 's1');
+  assert.equal(r.mode, 'screen');
+});
+
+test('test_createSession_null_on_junk', async () => {
+  const r = await withFetch(
+    async () => new Response('nope', { status: 201 }),
+    () => createSession('http://h', 'tok', 'mic'),
+  );
+  assert.equal(r, null);
+});
+
+test('test_parseSession_shape', () => {
+  assert.deepEqual(parseSession('{"id":"s","device_id":"d","mode":"mic","state":"draft"}'), { id: 's', device_id: 'd', mode: 'mic', state: 'draft' });
 });

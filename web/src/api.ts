@@ -27,6 +27,13 @@ export type Diagnostics = {
 };
 
 /** Result of a diagnostics poll: success, an auth failure (→ logout), or any other failure. */
+export type SessionResult = {
+  id: string;
+  device_id: string;
+  mode: string;
+  state: string;
+};
+
 export type DiagnosticsResult =
   | { status: 'ok'; data: Diagnostics }
   | { status: 'unauthorized' }
@@ -40,6 +47,20 @@ export function apiUrl(baseUrl: string, path: string): string {
 /** Signaling WS URL (the web token travels in the WS subprotocol, not the query string). */
 export function signalUrl(baseUrl: string, sessionId: string): string {
   return apiUrl(baseUrl, '/api/v1/support-sessions/' + sessionId + '/signal');
+}
+
+/** Parse a support-session row (the create-session response); null on junk. */
+export function parseSession(json: string): SessionResult | null {
+  const data = parseJson(json);
+  if (!isObject(data)) return null;
+  const { id, device_id, mode, state } = data;
+  if (
+    typeof id !== 'string'
+    || typeof device_id !== 'string'
+    || typeof mode !== 'string'
+    || typeof state !== 'string'
+  ) return null;
+  return { id, device_id, mode, state };
 }
 
 function isObject(v: unknown): v is Record<string, unknown> {
@@ -155,6 +176,29 @@ export async function diagnostics(baseUrl: string, token: string): Promise<Diagn
   }
   const parsed = parseDiagnostics(text);
   return parsed === null ? { status: 'error' } : { status: 'ok', data: parsed };
+}
+
+/** POST /api/v1/devices/me/support-sessions (Bearer web token, body {mode}). */
+export async function createSession(
+  baseUrl: string,
+  token: string,
+  mode: string,
+): Promise<SessionResult | null> {
+  try {
+    const res = await fetch(apiUrl(baseUrl, '/api/v1/devices/me/support-sessions'), {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode }),
+    });
+    const text = await jsonOrNull(res);
+    return text === null ? null : parseSession(text);
+  } catch {
+    return null;
+  }
+}
+/** Persistent pairing channel WS (web token travels in the subprotocol). */
+export function channelUrl(baseUrl: string): string {
+  return apiUrl(baseUrl, '/api/v1/channelsignal');
 }
 
 /** POST /api/v1/support-sessions/{sessionId}/end (Bearer token, JSON body {reason}). */
