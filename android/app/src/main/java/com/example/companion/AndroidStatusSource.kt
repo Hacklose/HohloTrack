@@ -6,6 +6,7 @@ import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.BatteryManager
+import android.view.WindowManager
 
 class AndroidStatusSource(context: Context) : StatusSource {
     private val appContext = context.applicationContext
@@ -17,9 +18,12 @@ class AndroidStatusSource(context: Context) : StatusSource {
             BatteryManager.BATTERY_STATUS_DISCHARGING, BatteryManager.BATTERY_STATUS_NOT_CHARGING -> false
             else -> null
         }
+        val metrics = appContext.getSystemService(WindowManager::class.java)
+            ?.currentWindowMetrics?.bounds
         return RawStatus(
             battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1),
-            battery?.getIntExtra(BatteryManager.EXTRA_SCALE, -1), charging, network()
+            battery?.getIntExtra(BatteryManager.EXTRA_SCALE, -1), charging, network(),
+            metrics?.width() ?: 1080, metrics?.height() ?: 2400,
         )
     }
 

@@ -9,4 +9,5 @@ class StatusTest {
     @Test fun charging() = StatusChecks.charging()
     @Test fun network() = StatusChecks.network()
     @Test fun time() = StatusChecks.time()
+    @Test fun metrics() = StatusChecks.metrics()
 }

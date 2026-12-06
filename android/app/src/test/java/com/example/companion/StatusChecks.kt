@@ -1,5 +1,7 @@
 package com.example.companion
 
+import com.example.companion.net.snapshotBody
+import org.json.JSONObject
 import java.time.Instant
 
 // Shared checks: executable without Android SDK, and called by JUnit.
@@ -35,5 +37,13 @@ object StatusChecks {
         val second = collector.collect()
         check(first.collected_at == "2026-01-01T12:00:00Z")
         check(second.collected_at == "2026-01-01T12:00:01Z")
+    }
+
+    fun metrics() {
+        val sample = SnapshotCollector(StatusSource { RawStatus(50, 100, true, Transport.WIFI, 1080, 2400) })
+            .collect()
+        check(sample.screen_w == 1080 && sample.screen_h == 2400)
+        val obj = JSONObject(snapshotBody(78, true, Transport.WIFI, 1080, 2400))
+        check(obj.getInt("screen_w") == 1080 && obj.getInt("screen_h") == 2400)
     }
 }

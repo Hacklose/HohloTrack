@@ -15,6 +15,8 @@ class SnapshotRequest(BaseModel):
     battery_percent: int = Field(ge=0, le=100)
     charging: Optional[bool] = None
     network: str
+    screen_w: int = Field(1080, ge=1)
+    screen_h: int = Field(2400, ge=1)
 
 
 class SnapshotResponse(BaseModel):
@@ -23,6 +25,8 @@ class SnapshotResponse(BaseModel):
     charging: Optional[bool]
     network: str
     collected_at: datetime
+    screen_w: int
+    screen_h: int
 
 
 class DeviceResponse(BaseModel):
@@ -37,7 +41,7 @@ def post_snapshot(req: SnapshotRequest, token: dict = Depends(auth.require_devic
         raise HTTPException(422, "Invalid network")
     row = storage.save_telemetry(
         token["device_id"], req.battery_percent, req.charging, req.network,
-        datetime.now(timezone.utc),
+        datetime.now(timezone.utc), req.screen_w, req.screen_h,
     )
     return SnapshotResponse(**row)
 

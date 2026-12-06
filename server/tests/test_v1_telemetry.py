@@ -19,7 +19,7 @@ def telemetry_api(monkeypatch):
         {"id": "d2", "participant_id": "p2", "label": "Tablet", "last_seen_at": None},
     ]}
 
-    def save_telemetry(device_id, battery_percent, charging, network, collected_at):
+    def save_telemetry(device_id, battery_percent, charging, network, collected_at, screen_w=1080, screen_h=2400):
         row = {
             "id": f"t{len(state['telemetry'])}",
             "device_id": device_id,
@@ -27,6 +27,8 @@ def telemetry_api(monkeypatch):
             "charging": charging,
             "network": network,
             "collected_at": collected_at,
+            "screen_w": screen_w,
+            "screen_h": screen_h,
         }
         state["telemetry"].append(row)
         for d in state["devices"]:
@@ -45,6 +47,8 @@ def telemetry_api(monkeypatch):
         "save_telemetry": save_telemetry,
         "latest_telemetry": latest_telemetry,
         "list_devices": list_devices,
+        "list_sessions": lambda pid, limit=20: [],
+        "list_events": lambda sid, limit=20: [],
     }.items():
         monkeypatch.setattr(storage, name, fn)
 
@@ -72,6 +76,36 @@ def test_post_snapshot_echoes_fields(telemetry_api):
     assert data["network"] == "wifi"
     assert data["id"] and data["collected_at"]
     assert len(state["telemetry"]) == 1
+
+
+def test_post_snapshot_carries_screen_metrics(telemetry_api):
+    client, _ = telemetry_api
+    response = client.post(
+        "/api/v1/devices/me/snapshot",
+        json={
+            "battery_percent": 78, "charging": True, "network": "wifi",
+            "screen_w": 1080, "screen_h": 2400,
+        },
+    )
+    assert response.status_code == 201
+    data = response.json()
+    assert data["screen_w"] == 1080
+    assert data["screen_h"] == 2400
+
+
+def test_diagnostics_snapshot_carries_screen_metrics(telemetry_api):
+    client, _ = telemetry_api
+    client.post(
+        "/api/v1/devices/me/snapshot",
+        json={
+            "battery_percent": 78, "charging": True, "network": "wifi",
+            "screen_w": 1080, "screen_h": 2400,
+        },
+    )
+    data = client.get("/api/v1/diagnostics").json()
+    snapshot = data["devices"][0]["latest_snapshot"]
+    assert snapshot["screen_w"] == 1080
+    assert snapshot["screen_h"] == 2400
 
 
 def test_post_snapshot_rejects_battery_out_of_range(telemetry_api):

@@ -22,7 +22,7 @@ private val JSON = "application/json".toMediaType()
 /** Body to POST, or null when battery_percent is unknown (the server requires it, so we skip). */
 fun snapshotBodyOrNull(snapshot: DeviceSnapshot): String? {
     val battery = snapshot.battery_percent ?: return null
-    return snapshotBody(battery, snapshot.charging, snapshot.network)
+    return snapshotBody(battery, snapshot.charging, snapshot.network, snapshot.screen_w, snapshot.screen_h)
 }
 
 open class SnapshotSender(
