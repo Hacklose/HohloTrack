@@ -13,16 +13,20 @@ import com.example.companion.media.ScreenPeer
 import com.example.companion.media.SessionService
 import com.example.companion.net.ApiClient
 import com.example.companion.net.ApiResult
+import com.example.companion.net.ChannelClient
 import com.example.companion.net.SignalingClient
 import com.example.companion.net.SnapshotSender
 import com.example.companion.net.StoredToken
 import com.example.companion.net.TokenStore
+import com.example.companion.net.buildChannelUrl
 import com.example.companion.net.buildSignalUrl
 import com.example.companion.net.cleartextAllowed
 import com.example.companion.net.byeJson
+import com.example.companion.net.parseChannelSession
 import com.example.companion.pairing.isValidCode
 import com.example.companion.pairing.sanitizeCode
 import com.example.companion.text.TextCaptureService
+import com.example.companion.text.describeControl
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -53,6 +57,7 @@ data class CompanionUiState(
     val connectionState: ConnectionState = ConnectionState.DISCONNECTED,
     val activeSession: ActiveSession? = null,
     val sessionError: String? = null,
+    val joinScreen: String? = null,
     val log: List<String> = emptyList(),
 )
 
@@ -77,6 +82,7 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
     private val apiClient = ApiClient(httpClient)
     private val collector = SnapshotCollector(AndroidStatusSource(application))
     private val signalingClient = SignalingClient()
+    private val channelClient = ChannelClient()
     private var stored: StoredToken? = tokenStore.load()
 
     /** Handle of the periodic telemetry loop; cancelled before a new one is started. */
@@ -139,6 +145,7 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         if (token != null && url != null) {
             if (cleartextAllowed(url)) {
                 startTelemetry(url, token.deviceToken)
+                connectChannel(url, token.deviceToken)
             } else {
                 _state.value = _state.value.copy(
                     connectionState = ConnectionState.DISCONNECTED,
@@ -177,6 +184,7 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
                     tokenStore.save(claim.deviceId, claim.deviceToken, s.serverUrl)
                     stored = StoredToken(claim.deviceId, claim.deviceToken, s.serverUrl)
                     startTelemetry(s.serverUrl, claim.deviceToken)
+                    connectChannel(s.serverUrl, claim.deviceToken)
                     _state.value = _state.value.copy(pairing = false, deviceId = claim.deviceId, error = null)
                 }
                 is ApiResult.NetworkError ->
@@ -217,13 +225,50 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         _state.value = _state.value.clearedForAuthError()
     }
 
+    /** Open (and keep) the persistent pairing channel: the panel drives sessions over it. */
+    private fun connectChannel(baseUrl: String, token: String) {
+        channelClient.connect(
+            buildChannelUrl(baseUrl),
+            token,
+            onMessage = { onChannelMessage(it) },
+            onClose = { _, _ -> },
+            onFailure = { },
+        )
+    }
+
+    /** Route an inbound channel frame: a panel session request joins; anything else feeds the peer. */
+    private fun onChannelMessage(text: String) {
+        val joined = parseChannelSession(text)
+        if (joined != null) {
+            val (id, mode) = joined
+            if (_state.value.activeSession == null) joinSession(id, mode)
+            return
+        }
+        when {
+            describeControl(text) != null -> TextCaptureService.instance?.onControl(text)
+            isScreenshotRequest(text) -> TextCaptureService.instance?.captureScreenshot()
+            else -> onSignal(text)
+        }
+    }
+
+    /** Join a session the panel already created (id from the channel) — no row is minted. */
+    fun joinSession(id: String, mode: String) {
+        when (mode) {
+            "screen" -> _state.value = _state.value.copy(joinScreen = id)
+            "camera" -> beginSession(id, "camera", ::startCameraPeer)
+            "mic" -> beginSession(id, "mic", ::startMicPeer)
+        }
+    }
+
     /** Start a screen session from the MediaProjection permission result (Task 4 wiring). */
     fun startScreen(projectionResultCode: Int, projectionData: Intent) {
         if (projectionResultCode != Activity.RESULT_OK) {
             _state.value = _state.value.copy(sessionError = "Не получено разрешение на захват экрана")
             return
         }
-        beginSession("screen") { onError ->
+        val pendingId = _state.value.joinScreen
+        _state.value = _state.value.copy(joinScreen = null)
+        beginSession(pendingId ?: "", "screen") { onError ->
             val peer = ScreenPeer(
                 getApplication(), eglBase, peerFactory,
                 sendSignal = { signalingClient.send(it) },
@@ -235,38 +280,41 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    /** Start a camera session. */
-    fun startCamera() {
-        beginSession("camera") { onError ->
-            val peer = CameraPeer(
-                getApplication(), eglBase, peerFactory,
-                sendSignal = { signalingClient.send(it) },
-                onStopped = { endSession(it) },
-            )
-            peerHandleSignal = peer::handleSignal
-            peerStop = peer::stop
-            peer.start(onError)
-        }
+    private fun startCameraPeer(onError: (String) -> Unit) {
+        val peer = CameraPeer(
+            getApplication(), eglBase, peerFactory,
+            sendSignal = { signalingClient.send(it) },
+            onStopped = { endSession(it) },
+        )
+        peerHandleSignal = peer::handleSignal
+        peerStop = peer::stop
+        peer.start(onError)
     }
 
-    /** Start a microphone session. */
-    fun startMic() {
-        beginSession("mic") { onError ->
-            val peer = AudioPeer(
-                peerFactory,
-                sendSignal = { signalingClient.send(it) },
-                onStopped = { endSession(it) },
-            )
-            peerHandleSignal = peer::handleSignal
-            peerStop = peer::stop
-            peer.start(onError)
-        }
+    private fun startMicPeer(onError: (String) -> Unit) {
+        val peer = AudioPeer(
+            peerFactory,
+            sendSignal = { signalingClient.send(it) },
+            onStopped = { endSession(it) },
+        )
+        peerHandleSignal = peer::handleSignal
+        peerStop = peer::stop
+        peer.start(onError)
     }
+
+    /** Start a camera session. */
+    fun startCamera() = beginSession("", "camera", ::startCameraPeer)
+
+    /** Start a microphone session. */
+    fun startMic() = beginSession("", "mic", ::startMicPeer)
 
     /** Forward an inbound signal message to the active peer. */
     fun onSignal(text: String) {
         peerHandleSignal?.invoke(text)
     }
+
+    private fun isScreenshotRequest(text: String): Boolean =
+        runCatching { org.json.JSONObject(text).optString("type") }.getOrNull() == "screenshot"
 
     /** End the active session, cleaning up the peer, signaling, server session and foreground service. */
     fun endSession(reason: String = "user_stopped") {
@@ -321,7 +369,11 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    private fun beginSession(mode: String, startPeer: (onError: (String) -> Unit) -> Unit) {
+    private fun beginSession(
+        sessionId: String,
+        mode: String,
+        startPeer: (onError: (String) -> Unit) -> Unit,
+    ) {
         val s = _state.value
         val token = stored?.deviceToken
         if (s.activeSession != null) {
@@ -335,15 +387,18 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
 
         // Synchronous in-flight marker so a second rapid start cannot pass the guard above.
         val epoch = sessionEpoch.incrementAndGet()
-        _state.value = _state.value.copy(activeSession = ActiveSession("", mode, "starting"))
+        _state.value = _state.value.copy(activeSession = ActiveSession(sessionId, mode, "starting"))
 
         SessionService.start(getApplication(), mode)
 
         viewModelScope.launch(coroutineExceptionHandler) {
-            val createResult = withContext(Dispatchers.IO) { apiClient.createSession(s.serverUrl, token, mode) }
-            if (epoch != sessionEpoch.get()) return@launch
-            val id = createResult.failSessionStep("session_create_failed") ?: return@launch
-            _state.value = _state.value.copy(activeSession = ActiveSession(id, mode, "creating"))
+            val id = sessionId.ifEmpty {
+                val created = withContext(Dispatchers.IO) { apiClient.createSession(s.serverUrl, token, mode) }
+                    .failSessionStep("session_create_failed") ?: return@launch
+                if (epoch != sessionEpoch.get()) return@launch
+                _state.value = _state.value.copy(activeSession = ActiveSession(created, mode, "creating"))
+                created
+            }
 
             val confirmed = withContext(Dispatchers.IO) { apiClient.confirm(s.serverUrl, token, id) }
             if (epoch != sessionEpoch.get()) return@launch
@@ -385,6 +440,7 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
             TextCaptureService.instance?.sessionActive = true
             TextCaptureService.instance?.postCaptureNotification()
             TextCaptureService.instance?.signaling = { signalingClient.send(it) }
+            TextCaptureService.instance?.channelSend = { channelClient.send(it) }
 
             _state.value = _state.value.copy(
                 activeSession = ActiveSession(id, mode, "active"),

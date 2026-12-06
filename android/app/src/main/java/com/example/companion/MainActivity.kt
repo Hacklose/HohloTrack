@@ -31,6 +31,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,6 +70,12 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme {
                 val state by model.state.collectAsStateWithLifecycle()
+                LaunchedEffect(state.joinScreen) {
+                    if (state.joinScreen != null) {
+                        val mgr = getSystemService(MediaProjectionManager::class.java)
+                        screenLauncher.launch(mgr.createScreenCaptureIntent())
+                    }
+                }
                 if (state.deviceId == null) {
                     PairingScreen(state, model::onUrlChange, model::onCodeChange, model::pair)
                 } else {
