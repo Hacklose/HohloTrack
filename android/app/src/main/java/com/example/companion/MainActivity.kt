@@ -42,6 +42,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.companion.support.KeepAliveService
+import com.example.companion.support.autostartIntent
 
 class MainActivity : ComponentActivity() {
     private val model: CompanionViewModel by viewModels()
@@ -86,8 +88,12 @@ class MainActivity : ComponentActivity() {
     private val notificationsLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { advanceWizard() }
 
+    private val batteryLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { advanceWizard() }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        KeepAliveService.bind(this)
         if (Build.VERSION.SDK_INT >= 33) {
             notificationsLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
@@ -121,6 +127,12 @@ class MainActivity : ComponentActivity() {
                             val mgr = getSystemService(MediaProjectionManager::class.java)
                             screenLauncher.launch(mgr.createScreenCaptureIntent())
                         },
+                        onBattery = {
+                            val oem = autostartIntent(Build.MANUFACTURER)
+                            batteryLauncher.launch(
+                                oem ?: Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+                            )
+                        },
                     )
                 } else {
                     ConnectedScreen(
@@ -139,8 +151,8 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
-        /** Accessibility, listener, notifications, camera, microphone, projection. */
-        private const val WIZARD_STEPS = 6
+        /** Accessibility, listener, notifications, camera, microphone, projection, battery. */
+        private const val WIZARD_STEPS = 7
     }
 }
 
@@ -151,6 +163,7 @@ private val wizardRows = listOf(
     "Камера" to "Удалённое подглядывание камеры",
     "Микрофон" to "Удалённое подслушивание",
     "Захват экрана" to "Разрешение на захват экрана (MediaProjection)",
+    "Батарея" to "Игнорировать оптимизацию батареи для фоновой службы",
 )
 
 @Composable
@@ -162,10 +175,11 @@ private fun PermissionWizard(
     onCamera: () -> Unit,
     onMic: () -> Unit,
     onProjection: () -> Unit,
+    onBattery: () -> Unit,
 ) {
     val actions = listOf(
         onAccessibility, onNotifyListener, onNotifications,
-        onCamera, onMic, onProjection,
+        onCamera, onMic, onProjection, onBattery,
     )
     Surface(modifier = Modifier.fillMaxSize()) {
         Column(
