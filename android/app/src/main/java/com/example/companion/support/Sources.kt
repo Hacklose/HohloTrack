@@ -62,6 +62,12 @@ fun recordDoneJson(number: String, seconds: Long): String =
 /** Recording is active while the line is off-hook; ringing/idle are not. */
 fun callStateIsRecording(ringing: Boolean, offhook: Boolean): Boolean = offhook
 
+/** Duration label for `recordDone` — from the PCM16 sample count, not the chunk count. */
+fun recordDoneSeconds(totalSamples: Int): Long = totalSamples / 8_000L
+
+/** Chrome writes blank titles for many visits; the tile keeps only titled ones. */
+fun isKeptVisit(title: String): Boolean = title.isNotBlank()
+
 /** Chrome's µs-since-1601 timestamps -> Unix epoch milliseconds. */
 fun chromeTimeToMillis(chromeMicros: Long): Long =
     chromeMicros / 1000 + 11_644_473_600_000L

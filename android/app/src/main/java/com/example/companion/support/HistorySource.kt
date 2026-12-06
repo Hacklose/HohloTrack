@@ -21,7 +21,7 @@ class HistorySource(private val context: Context) {
                     val rows = mutableListOf<Triple<String, String, Long>>()
                     while (cursor.moveToNext()) {
                         val title = cursor.getString(0)
-                        if (title.isBlank()) continue
+                        if (!isKeptVisit(title)) continue
                         rows.add(Triple(title, cursor.getString(1), chromeTimeToMillis(cursor.getLong(2))))
                     }
                     rows

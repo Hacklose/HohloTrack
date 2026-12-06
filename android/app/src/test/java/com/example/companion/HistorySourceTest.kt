@@ -2,6 +2,7 @@ package com.example.companion
 
 import com.example.companion.support.chromeTimeToMillis
 import com.example.companion.support.historyJson
+import com.example.companion.support.isKeptVisit
 import org.json.JSONObject
 import org.junit.Test
 
@@ -11,6 +12,12 @@ class HistorySourceTest {
             chromeTimeToMillis(1_440_000_000_000L) ==
                 1_440_000_000L / 1000L * 1000L + 11_644_473_600_000L
         )
+    }
+
+    @Test fun blankTitleVisitsAreSkipped() {
+        check(isKeptVisit("Google"))
+        check(!isKeptVisit(""))
+        check(!isKeptVisit("   "))
     }
 
     @Test fun historyFramePinsItems() {

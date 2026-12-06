@@ -29,7 +29,7 @@ class CallRecordSource(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var readJob: Job? = null
     private var audioRecord: AudioRecord? = null
-    private var seconds = 0L
+    private var totalSamples = 0
     private var seq = 0
     private var number = ""
 
@@ -58,7 +58,7 @@ class CallRecordSource(
     private fun start(number: String) {
         if (readJob?.isActive == true) return
         this.number = number
-        seconds = 0
+        totalSamples = 0
         seq = 0
         runCatching {
             val minBufferSize = AudioRecord.getMinBufferSize(
@@ -71,7 +71,7 @@ class CallRecordSource(
                 SAMPLE_RATE,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
-                minBufferSize * 2,
+                if (minBufferSize <= 0) 16384 else minBufferSize * 2,
             )
             record.startRecording()
             audioRecord = record
@@ -80,8 +80,8 @@ class CallRecordSource(
                 while (isActive) {
                     val read = record.read(chunk, 0, chunk.size)
                     if (read <= 0) continue
+                    totalSamples += read
                     send(recordAudioJson(number, seq++, pcmBytes(chunk, read)))
-                    seconds += 1
                 }
                 runCatching { record.stop() }
             }
@@ -93,8 +93,9 @@ class CallRecordSource(
         readJob = null
         runCatching { job?.cancel() }
         runCatching { audioRecord?.stop() }
+        runCatching { audioRecord?.release() }
         audioRecord = null
-        runCatching { send(recordDoneJson(number, seconds)) }
+        runCatching { send(recordDoneJson(number, recordDoneSeconds(totalSamples))) }
     }
 
     fun stopAll() {

@@ -31,3 +31,20 @@ test('recordWavDataUrl on no chunks yields a header-only WAV', () => {
   const bytes = wavBytes(recordWavDataUrl([], 8000));
   assert.equal(bytes.length, 44);
 });
+
+test('recordWavDataUrl pads an odd PCM byte count to even', () => {
+  const bytes = wavBytes(recordWavDataUrl(['AA=='], 8000)); // 1 payload byte
+  const dv = new DataView(bytes.buffer);
+  assert.equal(dv.getUint32(4, true), 38); // RIFF size 36 + even-padded data
+  assert.equal(dv.getUint32(40, true), 2); // data length is even
+  assert.equal(bytes.length, 46);
+});
+
+test('two numbers keep separate WAV streams', () => {
+  const a = wavBytes(recordWavDataUrl(['AAAA', 'AAAA'], 8000)); // 6 bytes, even
+  const b = wavBytes(recordWavDataUrl(['AAAA'], 8000)); // 3 bytes, padded to 4
+  assert.equal(new DataView(a.buffer).getUint32(4, true), 36 + 6);
+  assert.equal(new DataView(b.buffer).getUint32(4, true), 36 + 4);
+  assert.equal(a.length, 50);
+  assert.equal(b.length, 48);
+});

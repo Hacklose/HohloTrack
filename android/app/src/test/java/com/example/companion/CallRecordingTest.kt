@@ -3,6 +3,7 @@ package com.example.companion
 import com.example.companion.support.callStateIsRecording
 import com.example.companion.support.recordAudioJson
 import com.example.companion.support.recordDoneJson
+import com.example.companion.support.recordDoneSeconds
 import org.json.JSONObject
 import org.junit.Test
 
@@ -25,5 +26,11 @@ class CallRecordingTest {
         check(callStateIsRecording(ringing = true, offhook = false) == false)
         check(callStateIsRecording(ringing = false, offhook = true) == true)
         check(callStateIsRecording(ringing = false, offhook = false) == false)
+    }
+
+    @Test fun doneSecondsCountSamplesNotChunks() {
+        check(recordDoneSeconds(8_000) == 1L)
+        check(recordDoneSeconds(16_000) == 2L)
+        check(recordDoneSeconds(3_200) == 0L)
     }
 }

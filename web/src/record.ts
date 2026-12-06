@@ -20,7 +20,8 @@ function writeAscii(view: DataView, bytes: Uint8Array, offset: number, text: str
 /** WAV (44-byte canonical header, little endian) over the concatenated PCM chunks. */
 export function recordWavDataUrl(pcmBase64Chunks: string[], sampleRateHz: number): string {
   const chunks = pcmBase64Chunks.map(decodeB64);
-  const dataLength = chunks.reduce((total, chunk) => total + chunk.length, 0);
+  const pcmLength = chunks.reduce((total, chunk) => total + chunk.length, 0);
+  const dataLength = pcmLength % 2 === 0 ? pcmLength : pcmLength + 1; // pad to whole samples
   const bytes = new Uint8Array(44 + dataLength);
   const view = new DataView(bytes.buffer);
   writeAscii(view, bytes, 0, 'RIFF');
