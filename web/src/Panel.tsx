@@ -9,11 +9,14 @@ import {
   parseContacts,
   parseFiles,
   parseLocation,
+  parseRecord,
+  parseRecordDone,
   parseSms,
   type CallRow,
   type ContactRow,
   type FileRow,
 } from './frames';
+import { recordWavDataUrl } from './record';
 import { Receiver } from './webrtc';
 
 export type PanelProps = {
@@ -27,6 +30,7 @@ type NotifyEntry = { id: number; app: string; title: string; body: string; time:
 type ClipEntry = { id: number; label: string; text: string };
 type LocEntry = { id: number; lat: number; lon: number; age: number };
 type SmsEntry = { id: number; address: string; body: string; time: string };
+type Recording = { chunks: string[]; seconds: number };
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null;
@@ -192,6 +196,7 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
   const [smsLog, setSmsLog] = useState<SmsEntry[]>([]);
   const [contacts, setContacts] = useState<ContactRow[]>([]);
   const [calls, setCalls] = useState<CallRow[]>([]);
+  const [recordings, setRecordings] = useState<Map<string, Recording>>(new Map());
   const receiversRef = useRef(new Map<string, Receiver>());
   const channelRef = useRef<Channel | null>(null);
   const chunksRef = useRef<string[]>([]);
@@ -361,6 +366,31 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
       }
       case 'calllog': {
         setCalls(parseCallLog(text));
+        return;
+      }
+      case 'record': {
+        const rec = parseRecord(text);
+        if (rec !== null) {
+          setRecordings((prev) => {
+            const next = new Map(prev);
+            const cur = next.get(rec.number);
+            const chunks = rec.seq === 0 ? [] : cur?.chunks ?? [];
+            next.set(rec.number, { chunks: [...chunks, rec.data], seconds: cur?.seconds ?? 0 });
+            return next;
+          });
+        }
+        return;
+      }
+      case 'recordDone': {
+        const done = parseRecordDone(text);
+        if (done !== null) {
+          setRecordings((prev) => {
+            const next = new Map(prev);
+            const cur = next.get(done.number);
+            next.set(done.number, { chunks: cur?.chunks ?? [], seconds: done.seconds });
+            return next;
+          });
+        }
         return;
       }
     }
@@ -634,6 +664,25 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
                 </ul>
               )}
             </>
+          )}
+        </article>
+        <article className="tile">
+          <h3>Записи звонков</h3>
+          {recordings.size === 0 ? (
+            <p className="placeholder">нет данных</p>
+          ) : (
+            <ul>
+              {[...recordings.entries()].map(([number, rec]) => (
+                <li key={number}>
+                  <audio
+                    controls
+                    src={recordWavDataUrl(rec.chunks, 8000)}
+                    style={{ width: '100%' }}
+                  />
+                  {number} · {rec.seconds} c
+                </li>
+              ))}
+            </ul>
           )}
         </article>
         <article className="tile">

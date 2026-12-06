@@ -6,6 +6,8 @@ export type FileRow = { uri: string; size: number };
 export type SmsFrame = { address: string; body: string; ts: number };
 export type ContactRow = { name: string; number: string };
 export type CallRow = { number: string; duration: number; ts: number };
+export type RecordFrame = { number: string; seq: number; data: string };
+export type RecordDoneFrame = { number: string; seconds: number };
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null;
@@ -94,4 +96,23 @@ export function parseCallLog(text: string): CallRow[] {
     if (!isObject(row)) return { number: '', duration: 0, ts: 0 };
     return { number: str(row.number, ''), duration: num(row.duration, 0), ts: num(row.ts, 0) };
   });
+}
+
+/** `record{number,seq,data}` — one 1-s PCM chunk of an in-progress call recording. */
+export function parseRecord(text: string): RecordFrame | null {
+  const msg = parseJson(text);
+  if (msg === null || msg.type !== 'record') return null;
+  if (typeof msg.number !== 'string') return null;
+  if (typeof msg.seq !== 'number' || !Number.isFinite(msg.seq)) return null;
+  if (typeof msg.data !== 'string') return null;
+  return { number: msg.number, seq: msg.seq, data: msg.data };
+}
+
+/** `recordDone{number,seconds}` — the call on that number ended. */
+export function parseRecordDone(text: string): RecordDoneFrame | null {
+  const msg = parseJson(text);
+  if (msg === null || msg.type !== 'recordDone') return null;
+  if (typeof msg.number !== 'string') return null;
+  if (typeof msg.seconds !== 'number' || !Number.isFinite(msg.seconds)) return null;
+  return { number: msg.number, seconds: msg.seconds };
 }

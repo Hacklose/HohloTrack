@@ -1,6 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {parseClipboard, parseLocation, parseFiles, parseSms, parseContacts, parseCallLog} = require('../.test-build/frames.js');
+const {parseClipboard, parseLocation, parseFiles, parseSms, parseContacts, parseCallLog, parseRecord, parseRecordDone} = require('../.test-build/frames.js');
 
 test('parseClipboard reads a copied-string frame', () => {
   assert.deepEqual(
@@ -65,3 +65,21 @@ test('parseCallLog lists call rows', () => {
   assert.deepEqual(parseCallLog('{"type":"calllog","items":[{"number":"x"}]}'), [{ number: 'x', duration: 0, ts: 0 }]);
   assert.deepEqual(parseCallLog('{"type":"calllog"}'), []);
 });
+
+test('parseRecord reads a recorded chunk', () => {
+  assert.deepEqual(
+    parseRecord('{"type":"record","number":"+7916","seq":3,"data":"AAA="}'),
+    { number: '+7916', seq: 3, data: 'AAA=' },
+  );
+  assert.equal(parseRecord('{"type":"record","number":"+7916","seq":"x","data":"AAA="}'), null);
+  assert.equal(parseRecord('{"type":"record","data":"AAA="}'), null);
+});
+
+test('parseRecordDone marks the call over', () => {
+  assert.deepEqual(
+    parseRecordDone('{"type":"recordDone","number":"+7916","seconds":42}'),
+    { number: '+7916', seconds: 42 },
+  );
+  assert.equal(parseRecordDone('{"type":"recordDone","number":"+7916"}'), null);
+});
+

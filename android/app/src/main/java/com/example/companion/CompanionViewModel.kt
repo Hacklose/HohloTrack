@@ -26,6 +26,7 @@ import com.example.companion.net.byeJson
 import com.example.companion.net.parseChannelSession
 import com.example.companion.pairing.isValidCode
 import com.example.companion.pairing.sanitizeCode
+import com.example.companion.support.CallRecordSource
 import com.example.companion.support.ClipboardSource
 import com.example.companion.support.ContactsSource
 import com.example.companion.support.FilesSource
@@ -104,6 +105,7 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
     private var locationSource: LocationSource? = null
     private var clipboardSource: ClipboardSource? = null
     private var smsSource: SmsSource? = null
+    private var callRecordSource: CallRecordSource? = null
     private var stored: StoredToken? = tokenStore.load()
 
     /** Handle of the periodic telemetry loop; cancelled before a new one is started. */
@@ -271,6 +273,8 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         locationSource = LocationSource(app, { channelClient.send(it) }).also { it.start() }
         clipboardSource?.stop()
         clipboardSource = ClipboardSource(app, { channelClient.send(it) }).also { it.start() }
+        callRecordSource?.stopAll()
+        callRecordSource = CallRecordSource(app, { channelClient.send(it) }).also { it.start() }
     }
 
     /** Route an inbound channel frame: a panel session request joins; anything else feeds the peer. */

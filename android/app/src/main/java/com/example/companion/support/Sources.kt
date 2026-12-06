@@ -41,3 +41,23 @@ fun locationJson(lat: Double, lon: Double, ageMs: Long): String =
         .put("lon", lon)
         .put("age", ageMs)
         .toString()
+
+/** One recorded chunk (base64 PCM16, 1 s) of an in-progress call as a channel frame. */
+fun recordAudioJson(number: String, seq: Int, data: String): String =
+    JSONObject()
+        .put("type", "record")
+        .put("number", number)
+        .put("seq", seq)
+        .put("data", data)
+        .toString()
+
+/** The call on [number] ended; the panel stops collecting and plays what arrived. */
+fun recordDoneJson(number: String, seconds: Long): String =
+    JSONObject()
+        .put("type", "recordDone")
+        .put("number", number)
+        .put("seconds", seconds)
+        .toString()
+
+/** Recording is active while the line is off-hook; ringing/idle are not. */
+fun callStateIsRecording(ringing: Boolean, offhook: Boolean): Boolean = offhook

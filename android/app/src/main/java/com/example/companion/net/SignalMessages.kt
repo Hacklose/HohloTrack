@@ -15,6 +15,7 @@ fun buildSignalUrl(baseUrl: String, sessionId: String): String =
 val CHANNEL_TYPES: Set<String> = setOf(
     "screenshot", "notify", "click", "longpress", "scroll", "swipe", "type", "global", "session", "text",
     "clipboard", "location", "files", "sms", "contacts", "calllog",
+    "record", "recordDone",
 )
 
 fun isAllowedChannelType(type: String): Boolean = type in CHANNEL_TYPES
