@@ -27,7 +27,14 @@ export function networkLabel(network: string): string {
   }
 }
 
-export type DeviceView = { online: boolean; batteryLabel: string; networkLabel: string };
+export type DeviceView = {
+  online: boolean;
+  batteryLabel: string;
+  networkLabel: string;
+  /** Device screen pixels for the canvas control mapping (defaults 1080x2400). */
+  screenW: number;
+  screenH: number;
+};
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null;
@@ -50,7 +57,14 @@ export function normalizeDevice(raw: DeviceDiagnostic): DeviceView {
     network = networkLabel(snapshot.network);
   }
 
-  return { online, batteryLabel, networkLabel: network };
+  let screenW = 1080;
+  let screenH = 2400;
+  if (snapshot !== null) {
+    if (typeof snapshot.screen_w === 'number' && Number.isFinite(snapshot.screen_w)) screenW = snapshot.screen_w;
+    if (typeof snapshot.screen_h === 'number' && Number.isFinite(snapshot.screen_h)) screenH = snapshot.screen_h;
+  }
+
+  return { online, batteryLabel, networkLabel: network, screenW, screenH };
 }
 
 /** Format a single session event (`{kind, payload}`) into a journal line. Never throws. */

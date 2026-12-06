@@ -28,7 +28,7 @@ class ChannelParseTest {
         check(
             CHANNEL_TYPES == setOf(
                 "screenshot", "notify", "click", "longpress", "scroll",
-                "swipe", "type", "global", "session",
+                "swipe", "type", "global", "session", "text",
             )
         )
     }

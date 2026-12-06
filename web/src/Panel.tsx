@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { diagnostics, endSession, signalUrl, type DeviceDiagnostic, type Diagnostics } from './api';
+import { channelUrl, createSession, diagnostics, endSession, signalUrl, type DeviceDiagnostic, type Diagnostics } from './api';
+import { Channel } from './channel';
+import { assembleScreenshot, clickJson, globalJson, mapVideoTap, screenshotJson, scrollDir, scrollJson, sessionJoinJson, typeJson } from './control';
 import { journalEntries, normalizeDevice, pushCapped } from './telemetry';
 import { Receiver } from './webrtc';
 
@@ -10,6 +12,7 @@ export type PanelProps = {
 };
 
 type TextEntry = { id: number; text: string };
+type NotifyEntry = { id: number; app: string; title: string; body: string; time: string };
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null;
@@ -57,6 +60,37 @@ function LiveVideo({ stream }: { stream: MediaStream | null }) {
     if (ref.current) ref.current.srcObject = stream;
   }, [stream]);
   return <video ref={ref} autoPlay playsInline muted style={{ width: '100%', maxHeight: 220, background: '#000' }} />;
+}
+
+/** Transparent canvas over the live video: taps → click, wheel → scroll frames. */
+function ControlOverlay({
+  screenW,
+  screenH,
+  onPoint,
+  onScroll,
+}: {
+  screenW: number;
+  screenH: number;
+  onPoint: (x: number, y: number) => void;
+  onScroll: (dir: string, x: number, y: number) => void;
+}) {
+  const handleTap = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const p = mapVideoTap(e.clientX - rect.left, e.clientY - rect.top, rect.width, rect.height, screenW, screenH);
+    onPoint(p.x, p.y);
+  };
+  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const p = mapVideoTap(rect.width / 2, rect.height / 2, rect.width, rect.height, screenW, screenH);
+    onScroll(scrollDir(e.deltaY), p.x, p.y);
+  };
+  return (
+    <canvas
+      onPointerDown={handleTap}
+      onWheel={handleWheel}
+      style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', touchAction: 'none' }}
+    />
+  );
 }
 
 function LiveAudio({ stream }: { stream: MediaStream | null }) {
@@ -134,8 +168,16 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
   const [textLog, setTextLog] = useState<TextEntry[]>([]);
   const [textEvents, setTextEvents] = useState<TextEntry[]>([]);
   const [closedReason, setClosedReason] = useState<string | null>(null);
+  const [notifyLog, setNotifyLog] = useState<NotifyEntry[]>([]);
+  const [shot, setShot] = useState<string | null>(null);
+  const [channelClosed, setChannelClosed] = useState<string | null>(null);
+  const [typeValue, setTypeValue] = useState('');
   const receiversRef = useRef(new Map<string, Receiver>());
+  const channelRef = useRef<Channel | null>(null);
+  const chunksRef = useRef<string[]>([]);
+  const totalRef = useRef<number | null>(null);
   const textSeqRef = useRef(0);
+  const notifySeqRef = useRef(0);
   const prevHasActiveSessionRef = useRef(false);
 
   useEffect(() => {
@@ -212,6 +254,88 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
     setClosedReason(reason);
   }, []);
 
+  /** One handler for every frame the device relays over the pairing channel. */
+  const onChannelFrame = useCallback((text: string) => {
+    let msg: unknown;
+    try {
+      msg = JSON.parse(text);
+    } catch {
+      return;
+    }
+    if (!isObject(msg)) return;
+    switch (msg.type) {
+      case 'text': {
+        if (typeof msg.data === 'string' && msg.data.length > 0) {
+          const entry: TextEntry = { id: textSeqRef.current++, text: msg.data };
+          setTextLog((prev) => pushCapped(prev, entry, 200));
+          setTextEvents((prev) => pushCapped(prev, entry, 200));
+        }
+        return;
+      }
+      case 'notify': {
+        const title = typeof msg.title === 'string' ? msg.title : '';
+        const entry: NotifyEntry = {
+          id: notifySeqRef.current++,
+          app: typeof msg.app === 'string' ? msg.app : '',
+          title,
+          body: typeof msg.body === 'string' ? msg.body : title,
+          time: typeof msg.time === 'number' ? new Date(msg.time).toLocaleTimeString() : '',
+        };
+        setNotifyLog((prev) => pushCapped(prev, entry, 50));
+        return;
+      }
+      case 'screenshot': {
+        if (typeof msg.data !== 'string') return;
+        if (typeof msg.total === 'number' && totalRef.current !== msg.total) {
+          chunksRef.current = [];
+          totalRef.current = msg.total;
+        }
+        chunksRef.current.push(text);
+        if (totalRef.current !== null && chunksRef.current.length >= totalRef.current) {
+          const joined = assembleScreenshot(...chunksRef.current);
+          chunksRef.current = [];
+          totalRef.current = null;
+          if (joined.length > 0) setShot('data:image/jpeg;base64,' + joined);
+        }
+        return;
+      }
+    }
+  }, []);
+
+  /** Open (and keep) the persistent pairing channel for this panel. */
+  useEffect(() => {
+    const channel = new Channel();
+    channelRef.current = channel;
+    channel.start(
+      channelUrl(baseUrl),
+      token,
+      onChannelFrame,
+      (reason) => setChannelClosed(reason),
+    );
+    return () => {
+      channelRef.current = null;
+      channel.close();
+    };
+  }, [baseUrl, token, onChannelFrame]);
+
+  const sendFrame = useCallback((json: string) => {
+    channelRef.current?.send(json);
+  }, []);
+
+  /** Ask the device for an on-demand capture; chunks reassemble into `shot`. */
+  function requestScreenshot() {
+    chunksRef.current = [];
+    totalRef.current = null;
+    channelRef.current?.send(screenshotJson());
+  }
+
+  /** Panel-created session: POST, then the device joins over the channel. */
+  async function startMode(mode: string) {
+    const created = await createSession(baseUrl, token, mode);
+    if (created === null) return;
+    channelRef.current?.send(sessionJoinJson(created.id, created.mode));
+  }
+
   async function handleEnd() {
     for (const id of sessionsById.keys()) {
       await endSession(baseUrl, token, id, 'user_stopped');
@@ -229,7 +353,11 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
       <header>
         <h1>Android Device Companion</h1>
         <p className="subtitle">Локальная сеть</p>
-        <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+        <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+          <button type="button" onClick={() => void startMode('screen')}>Экран</button>
+          <button type="button" onClick={() => void startMode('camera')}>Камера</button>
+          <button type="button" onClick={() => void startMode('mic')}>Микрофон</button>
+          <button type="button" onClick={() => void startMode('control')}>Управление</button>
           {hasActiveSession && (
             <button type="button" onClick={() => void handleEnd()}>Завершить сеанс</button>
           )}
@@ -243,6 +371,7 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
         </p>
       )}
       {closedReason !== null && <p role="status" className="placeholder">{closedReason}</p>}
+      {channelClosed !== null && <p role="status" className="placeholder">Канал: {channelClosed}</p>}
 
       <section className="devices" aria-label="Устройства">
         <h2>Устройства</h2>
@@ -281,7 +410,18 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
               unregister={unregister}
               onText={onText}
               onClosed={onClosed}
-              render={(stream) => <LiveVideo stream={stream} />}
+              render={(stream) => (
+                <div style={{ position: 'relative', width: '100%' }}>
+                  <LiveVideo stream={stream} />
+                  <ControlOverlay
+                    screenW={firstView?.screenW ?? 1080}
+                    screenH={firstView?.screenH ?? 2400}
+                    onPoint={(x, y) => sendFrame(clickJson(x, y))}
+                    onScroll={(dir, x, y) => sendFrame(scrollJson(x, y, dir))}
+                  />
+                  <button type="button" onClick={requestScreenshot}>Скриншот</button>
+                </div>
+              )}
             />
           )}
         </MediaTile>
@@ -330,6 +470,39 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
           )}
         </article>
         <article className="tile">
+          <h3>Уведомления</h3>
+          {notifyLog.length === 0 ? (
+            <p className="placeholder">нет данных</p>
+          ) : (
+            <ul>
+              {notifyLog.map((n) => (
+                <li key={n.id}>
+                  {n.time}
+                  {n.title}
+                  {n.body !== n.title ? ` — ${n.body}` : ''}
+                </li>
+              ))}
+            </ul>
+          )}
+        </article>
+        <article className="tile">
+          <h3>Управление</h3>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button type="button" onClick={() => sendFrame(globalJson('back'))}>Назад</button>
+            <button type="button" onClick={() => sendFrame(globalJson('home'))}>Домой</button>
+            <button type="button" onClick={() => sendFrame(globalJson('recents'))}>Recent</button>
+          </div>
+          <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+            <input
+              value={typeValue}
+              onChange={(e) => setTypeValue(e.target.value)}
+              placeholder="Текст для ввода"
+              style={{ flex: '1 1 120px' }}
+            />
+            <button type="button" onClick={() => sendFrame(typeJson(typeValue))}>Ввести</button>
+          </div>
+        </article>
+        <article className="tile">
           <h3>Телеметрия</h3>
           {firstView === null ? (
             <p className="placeholder">нет данных</p>
@@ -355,6 +528,30 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
           )}
         </article>
       </section>
+
+      {shot !== null && (
+        <div
+          role="dialog"
+          aria-label="Скриншот"
+          onClick={() => setShot(null)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.6)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 10,
+            cursor: 'zoom-out',
+          }}
+        >
+          <img
+            src={shot}
+            alt="Скриншот устройства"
+            style={{ maxWidth: '90vw', maxHeight: '80vh', background: '#000' }}
+          />
+        </div>
+      )}
     </main>
   );
 }

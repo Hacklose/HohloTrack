@@ -3,6 +3,36 @@
 
 export type ScreenPoint = { x: number; y: number };
 
+/** `{"type":"click","x","y"}` — a mapped tap on the live video. */
+export function clickJson(x: number, y: number): string {
+  return JSON.stringify({ type: 'click', x: Math.round(x), y: Math.round(y) });
+}
+
+/** `{"type":"scroll","x","y","dir"}` — a wheel gesture at a screen point. */
+export function scrollJson(x: number, y: number, dir: string): string {
+  return JSON.stringify({ type: 'scroll', x: Math.round(x), y: Math.round(y), dir });
+}
+
+/** `{"type":"global","action":"back"|"home"|"recents"}` — hardware-style keys. */
+export function globalJson(action: string): string {
+  return JSON.stringify({ type: 'global', action });
+}
+
+/** `{"type":"type","text"}` — text entry onto the focused field. */
+export function typeJson(text: string): string {
+  return JSON.stringify({ type: 'type', text });
+}
+
+/** `{"type":"screenshot"}` — ask the device for an on-demand capture. */
+export function screenshotJson(): string {
+  return JSON.stringify({ type: 'screenshot' });
+}
+
+/** `{"type":"session","id","mode"}` — join the session the panel just created. */
+export function sessionJoinJson(id: string, mode: string): string {
+  return JSON.stringify({ type: 'session', id, mode });
+}
+
 /**
  * Map a CSS tap on the letterboxed <video> (box size = videoW x videoH) to device
  * screen pixels. The device image is "contained" in the box, so the visible

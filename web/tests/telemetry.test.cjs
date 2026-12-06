@@ -11,11 +11,11 @@ test('normalizeBattery clamps and nulls', () => {
 test('networkLabel maps', () => { assert.equal(networkLabel('wifi'), 'Wi-Fi'); assert.equal(networkLabel('bogus'), 'bogus'); });
 test('normalizeDevice null snapshot → нет данных + offline', () => {
   const v = normalizeDevice({id:'d1', label:'x', last_seen_at:null, online:false, latest_snapshot:null, active_session:null});
-  assert.deepEqual(v, {online:false, batteryLabel:'нет данных', networkLabel:'нет данных'});
+  assert.deepEqual(v, {online:false, batteryLabel:'нет данных', networkLabel:'нет данных', screenW:1080, screenH:2400});
 });
 test('normalizeDevice with snapshot → online + real labels', () => {
-  const v = normalizeDevice({id:'d1', label:'x', last_seen_at:'2026-01-01T00:00:00Z', online:true, latest_snapshot:{id:'s1', battery_percent:68, charging:true, network:'wifi', collected_at:'2026-01-01T00:00:00Z'}, active_session:null});
-  assert.deepEqual(v, {online:true, batteryLabel:'68%', networkLabel:'Wi-Fi'});
+  const v = normalizeDevice({id:'d1', label:'x', last_seen_at:'2026-01-01T00:00:00Z', online:true, latest_snapshot:{id:'s1', battery_percent:68, charging:true, network:'wifi', collected_at:'2026-01-01T00:00:00Z', screen_w:1440, screen_h:3200}, active_session:null});
+  assert.deepEqual(v, {online:true, batteryLabel:'68%', networkLabel:'Wi-Fi', screenW:1440, screenH:3200});
 });
 test('test_online_expires', () => {
   const snap = {id:'s1', battery_percent:68, charging:true, network:'wifi', collected_at:'2026-01-01T00:00:00Z'};

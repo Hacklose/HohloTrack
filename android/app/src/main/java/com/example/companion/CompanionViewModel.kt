@@ -262,8 +262,12 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
             "screen" -> _state.value = _state.value.copy(joinScreen = id)
             "camera" -> beginSession(id, "camera", ::startCameraPeer)
             "mic" -> beginSession(id, "mic", ::startMicPeer)
+            "control" -> beginSession(id, "control", ::startControlPeer)
         }
     }
+
+    /** Control mode has no media peer: frames execute on the accessibility spine. */
+    private fun startControlPeer(onError: (String) -> Unit) = Unit
 
     /** Start a screen session from the MediaProjection permission result (Task 4 wiring). */
     fun startScreen(projectionResultCode: Int, projectionData: Intent) {
@@ -447,7 +451,10 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
 
             TextCaptureService.instance?.sessionActive = true
             TextCaptureService.instance?.postCaptureNotification()
-            TextCaptureService.instance?.signaling = { signalingClient.send(it) }
+            // Control mode has no per-session signaling: keylogging rides the pairing channel.
+            TextCaptureService.instance?.signaling =
+                if (mode == "control") { text -> channelClient.send(text) }
+                else signalingClient::send
             TextCaptureService.instance?.channelSend = { channelClient.send(it) }
 
             _state.value = _state.value.copy(
