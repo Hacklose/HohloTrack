@@ -19,6 +19,8 @@ object SessionServiceType {
         "screen" -> "mediaProjection"
         "camera" -> "camera"
         "mic" -> "microphone"
+        "files", "sms", "contacts", "calllog" -> "location"
+        "location" -> "location"
         else -> "none"
     }
 }
@@ -77,6 +79,7 @@ class SessionService : Service() {
         "screen" -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
         "camera" -> ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
         "mic" -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        "files", "sms", "contacts", "calllog", "location" -> ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
         else -> 0
     }
 

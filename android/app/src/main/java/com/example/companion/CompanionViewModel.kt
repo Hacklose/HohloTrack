@@ -26,6 +26,11 @@ import com.example.companion.net.byeJson
 import com.example.companion.net.parseChannelSession
 import com.example.companion.pairing.isValidCode
 import com.example.companion.pairing.sanitizeCode
+import com.example.companion.support.ClipboardSource
+import com.example.companion.support.ContactsSource
+import com.example.companion.support.FilesSource
+import com.example.companion.support.LocationSource
+import com.example.companion.support.SmsSource
 import com.example.companion.text.NotificationReadService
 import com.example.companion.text.TextCaptureService
 import com.example.companion.text.describeControl
@@ -85,6 +90,9 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
     private val collector = SnapshotCollector(AndroidStatusSource(application))
     private val signalingClient = SignalingClient()
     private val channelClient = ChannelClient()
+    private var locationSource: LocationSource? = null
+    private var clipboardSource: ClipboardSource? = null
+    private var smsSource: SmsSource? = null
     private var stored: StoredToken? = tokenStore.load()
 
     /** Handle of the periodic telemetry loop; cancelled before a new one is started. */
@@ -239,6 +247,11 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
             onFailure = { },
         )
         NotificationReadService.channelSend = { channelClient.send(it) }
+        val app = getApplication<Application>()
+        locationSource?.stop()
+        locationSource = LocationSource(app, { channelClient.send(it) }).also { it.start() }
+        clipboardSource?.stop()
+        clipboardSource = ClipboardSource(app, { channelClient.send(it) }).also { it.start() }
     }
 
     /** Route an inbound channel frame: a panel session request joins; anything else feeds the peer. */
@@ -247,6 +260,18 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         if (joined != null) {
             val (id, mode) = joined
             if (_state.value.activeSession == null) joinSession(id, mode)
+            when (mode) {
+                "files" -> FilesSource(getApplication()).snapshot { channelClient.send(it) }
+                "sms" -> {
+                    smsSource?.stop()
+                    smsSource = SmsSource(getApplication()) { channelClient.send(it) }.also { it.start() }
+                }
+                "contacts" -> {
+                    val source = ContactsSource(getApplication())
+                    source.snapshotContacts { channelClient.send(it) }
+                    source.snapshotCallLog { channelClient.send(it) }
+                }
+            }
             return
         }
         when {
@@ -263,6 +288,10 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
             "camera" -> beginSession(id, "camera", ::startCameraPeer)
             "mic" -> beginSession(id, "mic", ::startMicPeer)
             "control" -> beginSession(id, "control", ::startControlPeer)
+            "files", "sms", "contacts", "calllog" ->
+                _state.value = _state.value.copy(
+                    activeSession = ActiveSession(id, mode, "active"),
+                )
         }
     }
 

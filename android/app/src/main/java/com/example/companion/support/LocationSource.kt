@@ -1,0 +1,57 @@
+package com.example.companion.support
+
+import android.Manifest
+import android.content.Context
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.os.Bundle
+
+/**
+ * Passive-location watcher: keeps the newest cached fix and pushes channel
+ * frames through [send] (started by the ViewModel when the service connects).
+ */
+class LocationSource(
+    private val context: Context,
+    private val send: (String) -> Unit,
+) : LocationListener {
+
+    private var lastFix: Location? = null
+
+    fun start() {
+        val manager = context.getSystemService(LocationManager::class.java) ?: return
+        runCatching {
+            manager.requestLocationUpdates(
+                LocationManager.GPS_PROVIDER,
+                5_000L,
+                100f,
+                this,
+            )
+            manager.requestLocationUpdates(
+                LocationManager.PASSIVE_PROVIDER,
+                5_000L,
+                0f,
+                this,
+            )
+        }
+        lastFix = manager.getLastKnownLocation(LocationManager.PASSIVE_PROVIDER)
+            ?: manager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+        lastFix?.let { push(it) }
+    }
+
+    override fun onLocationChanged(location: Location) {
+        lastFix = location
+        push(location)
+    }
+
+    private fun push(location: Location) {
+        val age = System.currentTimeMillis() - location.time.coerceAtMost(0L)
+        send(locationJson(location.latitude, location.longitude, age))
+    }
+
+    fun stop() {
+        runCatching {
+            context.getSystemService(LocationManager::class.java)?.removeUpdates(this)
+        }
+    }
+}

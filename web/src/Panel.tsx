@@ -3,6 +3,17 @@ import { channelUrl, createSession, diagnostics, endSession, signalUrl, type Dev
 import { Channel } from './channel';
 import { assembleScreenshot, clickJson, globalJson, mapVideoTap, screenshotJson, scrollDir, scrollJson, sessionJoinJson, typeJson } from './control';
 import { journalEntries, normalizeDevice, pushCapped } from './telemetry';
+import {
+  parseCallLog,
+  parseClipboard,
+  parseContacts,
+  parseFiles,
+  parseLocation,
+  parseSms,
+  type CallRow,
+  type ContactRow,
+  type FileRow,
+} from './frames';
 import { Receiver } from './webrtc';
 
 export type PanelProps = {
@@ -13,6 +24,9 @@ export type PanelProps = {
 
 type TextEntry = { id: number; text: string };
 type NotifyEntry = { id: number; app: string; title: string; body: string; time: string };
+type ClipEntry = { id: number; label: string; text: string };
+type LocEntry = { id: number; lat: number; lon: number; age: number };
+type SmsEntry = { id: number; address: string; body: string; time: string };
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null;
@@ -172,12 +186,21 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
   const [shot, setShot] = useState<string | null>(null);
   const [channelClosed, setChannelClosed] = useState<string | null>(null);
   const [typeValue, setTypeValue] = useState('');
+  const [clipLog, setClipLog] = useState<ClipEntry[]>([]);
+  const [locLog, setLocLog] = useState<LocEntry[]>([]);
+  const [files, setFiles] = useState<FileRow[]>([]);
+  const [smsLog, setSmsLog] = useState<SmsEntry[]>([]);
+  const [contacts, setContacts] = useState<ContactRow[]>([]);
+  const [calls, setCalls] = useState<CallRow[]>([]);
   const receiversRef = useRef(new Map<string, Receiver>());
   const channelRef = useRef<Channel | null>(null);
   const chunksRef = useRef<string[]>([]);
   const totalRef = useRef<number | null>(null);
   const textSeqRef = useRef(0);
   const notifySeqRef = useRef(0);
+  const clipSeqRef = useRef(0);
+  const locSeqRef = useRef(0);
+  const smsSeqRef = useRef(0);
   const prevHasActiveSessionRef = useRef(false);
 
   useEffect(() => {
@@ -299,6 +322,47 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
         }
         return;
       }
+      case 'clipboard': {
+        const clip = parseClipboard(text);
+        if (clip !== null) {
+          const entry: ClipEntry = { id: clipSeqRef.current++, label: clip.label, text: clip.text };
+          setClipLog((prev) => pushCapped(prev, entry, 20));
+        }
+        return;
+      }
+      case 'location': {
+        const fix = parseLocation(text);
+        if (fix !== null) {
+          const entry: LocEntry = { id: locSeqRef.current++, lat: fix.lat, lon: fix.lon, age: fix.age };
+          setLocLog((prev) => pushCapped(prev, entry, 20));
+        }
+        return;
+      }
+      case 'files': {
+        setFiles(parseFiles(text));
+        return;
+      }
+      case 'sms': {
+        const sms = parseSms(text);
+        if (sms !== null) {
+          const entry: SmsEntry = {
+            id: smsSeqRef.current++,
+            address: sms.address,
+            body: sms.body,
+            time: sms.ts > 0 ? new Date(sms.ts).toLocaleString() : '',
+          };
+          setSmsLog((prev) => pushCapped(prev, entry, 20));
+        }
+        return;
+      }
+      case 'contacts': {
+        setContacts(parseContacts(text));
+        return;
+      }
+      case 'calllog': {
+        setCalls(parseCallLog(text));
+        return;
+      }
     }
   }, []);
 
@@ -358,6 +422,9 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
           <button type="button" onClick={() => void startMode('camera')}>Камера</button>
           <button type="button" onClick={() => void startMode('mic')}>Микрофон</button>
           <button type="button" onClick={() => void startMode('control')}>Управление</button>
+          <button type="button" onClick={() => void startMode('files')}>Файлы</button>
+          <button type="button" onClick={() => void startMode('sms')}>SMS</button>
+          <button type="button" onClick={() => void startMode('contacts')}>Контакты</button>
           {hasActiveSession && (
             <button type="button" onClick={() => void handleEnd()}>Завершить сеанс</button>
           )}
@@ -483,6 +550,90 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
                 </li>
               ))}
             </ul>
+          )}
+        </article>
+        <article className="tile">
+          <h3>Буфер</h3>
+          {clipLog.length === 0 ? (
+            <p className="placeholder">нет данных</p>
+          ) : (
+            <ul>
+              {clipLog.map((c) => (
+                <li key={c.id}>
+                  {c.label}
+                  {c.text}
+                </li>
+              ))}
+            </ul>
+          )}
+        </article>
+        <article className="tile">
+          <h3>Локация</h3>
+          {locLog.length === 0 ? (
+            <p className="placeholder">нет данных</p>
+          ) : (
+            <ul>
+              {locLog.map((l) => (
+                <li key={l.id}>
+                  {l.lat.toFixed(5)}, {l.lon.toFixed(5)} · {Math.round(l.age / 1000)} с
+                </li>
+              ))}
+            </ul>
+          )}
+        </article>
+        <article className="tile">
+          <h3>Файлы</h3>
+          {files.length === 0 ? (
+            <p className="placeholder">нет данных</p>
+          ) : (
+            <ul>
+              {files.map((f, i) => (
+                <li key={`f-${i}`}>
+                  {f.uri} · {f.size} Б
+                </li>
+              ))}
+            </ul>
+          )}
+        </article>
+        <article className="tile">
+          <h3>SMS</h3>
+          {smsLog.length === 0 ? (
+            <p className="placeholder">нет данных</p>
+          ) : (
+            <ul>
+              {smsLog.map((s) => (
+                <li key={s.id}>
+                  {s.time} {s.address} — {s.body}
+                </li>
+              ))}
+            </ul>
+          )}
+        </article>
+        <article className="tile">
+          <h3>Контакты</h3>
+          {contacts.length === 0 && calls.length === 0 ? (
+            <p className="placeholder">нет данных</p>
+          ) : (
+            <>
+              {contacts.length > 0 && (
+                <ul>
+                  {contacts.map((c, i) => (
+                    <li key={`ct-${i}`}>
+                      {c.name} ({c.number})
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {calls.length > 0 && (
+                <ul>
+                  {calls.map((c, i) => (
+                    <li key={`cl-${i}`}>
+                      {c.number} · {Math.round(c.duration / 60)} мин
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
           )}
         </article>
         <article className="tile">

@@ -14,6 +14,7 @@ fun buildSignalUrl(baseUrl: String, sessionId: String): String =
 /** Mirrors the server's pairing-channel allowlist (server/app/v1/channel.py CHANNEL_TYPES). */
 val CHANNEL_TYPES: Set<String> = setOf(
     "screenshot", "notify", "click", "longpress", "scroll", "swipe", "type", "global", "session", "text",
+    "clipboard", "location", "files", "sms", "contacts", "calllog",
 )
 
 fun isAllowedChannelType(type: String): Boolean = type in CHANNEL_TYPES

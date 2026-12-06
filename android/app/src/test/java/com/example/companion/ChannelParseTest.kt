@@ -29,6 +29,7 @@ class ChannelParseTest {
             CHANNEL_TYPES == setOf(
                 "screenshot", "notify", "click", "longpress", "scroll",
                 "swipe", "type", "global", "session", "text",
+                "clipboard", "location", "files", "sms", "contacts", "calllog",
             )
         )
     }

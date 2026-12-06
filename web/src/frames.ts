@@ -1,0 +1,97 @@
+/** Paranoia parsers for the device data frames relayed over the pairing channel. */
+
+export type ClipFrame = { label: string; text: string };
+export type LocationFrame = { lat: number; lon: number; age: number };
+export type FileRow = { uri: string; size: number };
+export type SmsFrame = { address: string; body: string; ts: number };
+export type ContactRow = { name: string; number: string };
+export type CallRow = { number: string; duration: number; ts: number };
+
+function isObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null;
+}
+
+function parseJson(text: string): Record<string, unknown> | null {
+  try {
+    const v: unknown = JSON.parse(text);
+    return isObject(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+function str(v: unknown, fallback: string): string {
+  return typeof v === 'string' ? v : fallback;
+}
+
+function num(v: unknown, fallback: number): number {
+  return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+}
+
+/** `clipboard{label,text}` — a copied string; text is required, label defaults to ''. */
+export function parseClipboard(text: string): ClipFrame | null {
+  const msg = parseJson(text);
+  if (msg === null || msg.type !== 'clipboard') return null;
+  if (typeof msg.text !== 'string') return null;
+  return { label: str(msg.label, ''), text: msg.text };
+}
+
+/** `location{lat,lon,age}` — coordinates plus the fix's age in ms; all three finite. */
+export function parseLocation(text: string): LocationFrame | null {
+  const msg = parseJson(text);
+  if (msg === null || msg.type !== 'location') return null;
+  const lat = msg.lat;
+  const lon = msg.lon;
+  const age = msg.age;
+  if (
+    typeof lat !== 'number' || !Number.isFinite(lat) ||
+    typeof lon !== 'number' || !Number.isFinite(lon) ||
+    typeof age !== 'number' || !Number.isFinite(age)
+  ) {
+    return null;
+  }
+  return { lat, lon, age };
+}
+
+function rowsOf(msg: Record<string, unknown>): unknown[] {
+  const items = msg.items;
+  return Array.isArray(items) ? items : [];
+}
+
+/** `files{items[]}` — the device's file snapshot; every row keeps only finite sizes. */
+export function parseFiles(text: string): FileRow[] {
+  const msg = parseJson(text);
+  if (msg === null || msg.type !== 'files') return [];
+  return rowsOf(msg).map((row) => {
+    if (!isObject(row)) return { uri: '', size: 0 };
+    return { uri: str(row.uri, ''), size: num(row.size, 0) };
+  });
+}
+
+/** `sms{address,body,ts}` — an incoming message; address and body are required. */
+export function parseSms(text: string): SmsFrame | null {
+  const msg = parseJson(text);
+  if (msg === null || msg.type !== 'sms') return null;
+  if (typeof msg.address !== 'string' || typeof msg.body !== 'string') return null;
+  return { address: msg.address, body: msg.body, ts: num(msg.ts, 0) };
+}
+
+/** `contacts{items[]}` — the address-book snapshot; number defaults to ''. */
+export function parseContacts(text: string): ContactRow[] {
+  const msg = parseJson(text);
+  if (msg === null || msg.type !== 'contacts') return [];
+  return rowsOf(msg).map((row) => {
+    if (!isObject(row)) return { name: '', number: '' };
+    return { name: str(row.name, ''), number: str(row.number, '') };
+  });
+}
+
+/** `calllog{items[]}` — recent calls; duration/ts default to 0 when absent. */
+export function parseCallLog(text: string): CallRow[] {
+  const msg = parseJson(text);
+  if (msg === null || msg.type !== 'calllog') return [];
+  return rowsOf(msg).map((row) => {
+    if (!isObject(row)) return { number: '', duration: 0, ts: 0 };
+    return { number: str(row.number, ''), duration: num(row.duration, 0), ts: num(row.ts, 0) };
+  });
+}
