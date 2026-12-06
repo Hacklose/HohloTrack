@@ -70,7 +70,7 @@ def _ensure_schema(conn) -> None:
         id uuid PRIMARY KEY,
         device_id uuid NOT NULL REFERENCES v1_devices(id),
         participant_id uuid NOT NULL REFERENCES v1_participants(id),
-        mode text NOT NULL CHECK (mode IN ('screen', 'camera', 'mic')),
+        mode text NOT NULL CHECK (mode IN ('screen', 'camera', 'mic', 'control', 'files', 'sms', 'contacts', 'history')),
         state text NOT NULL CHECK (state IN ('draft', 'awaiting_consent', 'connecting', 'active', 'ended')),
         created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
         confirmed_at timestamptz,
@@ -87,11 +87,24 @@ def _ensure_schema(conn) -> None:
         created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
     )""")
     # B8: at most one non-ended session per (device, mode). The index is the real
-    # concurrency guarantee (the WHERE NOT EXISTS guard is only a fast path).
+    # concurrency guarantee (the WHERE NOT EXISTS guard is only a fast path). A stale
+    # draft / awaiting_consent row is expired by the pending sweep (see main.py), not
+    # superseded here — superseding on every create would let concurrent requests
+    # cascade (each ends the previous draft and inserts its own), defeating the index.
+    # NOTE: drop only the legacy name — dropping the live index and recreating it on
+    # every connection would race under concurrent connects and break uniqueness.
     conn.execute("DROP INDEX IF EXISTS v1_support_sessions_one_active_per_device")
     conn.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS v1_support_sessions_one_active_per_device_mode "
         "ON v1_support_sessions (device_id, mode) WHERE state != 'ended'"
+    )
+    # Migrate pre-existing databases whose mode CHECK predates the control/data modes.
+    conn.execute(
+        "ALTER TABLE v1_support_sessions DROP CONSTRAINT IF EXISTS v1_support_sessions_mode_check"
+    )
+    conn.execute(
+        "ALTER TABLE v1_support_sessions ADD CONSTRAINT v1_support_sessions_mode_check "
+        "CHECK (mode IN ('screen', 'camera', 'mic', 'control', 'files', 'sms', 'contacts', 'history'))"
     )
 
 
@@ -337,6 +350,18 @@ def expire_stale_sessions(ttl_seconds: int) -> int:
             "UPDATE v1_support_sessions SET state = 'ended', ended_at = now(), end_reason = 'expired' "
             "WHERE state != 'ended' AND "
             "COALESCE(activated_at, connected_at, created_at) < now() - make_interval(secs => %s)",
+            (ttl_seconds,),
+        )
+        return cursor.rowcount
+
+
+def expire_stale_pending_sessions(ttl_seconds: int) -> int:
+    """End draft / awaiting_consent rows that never reached a peer connection."""
+    with connection() as conn:
+        cursor = conn.execute(
+            "UPDATE v1_support_sessions SET state = 'ended', ended_at = now(), end_reason = 'expired' "
+            "WHERE state IN ('draft', 'awaiting_consent') AND "
+            "created_at < now() - make_interval(secs => %s)",
             (ttl_seconds,),
         )
         return cursor.rowcount

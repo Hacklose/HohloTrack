@@ -1,10 +1,13 @@
 """Persistent device ⇄ web channel relay (lives outside support sessions)."""
 
+import logging
 from dataclasses import dataclass
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from app.v1 import storage
+
+_log = logging.getLogger("uvicorn.error")
 
 router = APIRouter(prefix="/api/v1", tags=["v1-channel"])
 
@@ -98,6 +101,7 @@ async def _serve(
         # The newest client of a kind wins: the previous one is closed.
         await manager.evict(device_id, kind)
     conn = manager.connect(device_id, kind, token, websocket)
+    _log.info("channel %s connected for device %s", kind, device_id)
     try:
         if from_subprotocol:
             await websocket.accept(subprotocol=token)
@@ -122,6 +126,10 @@ async def _serve(
         pass
     finally:
         manager.disconnect(device_id, kind, websocket)
+        _log.info(
+            "channel %s disconnected for device %s (normal=%s server_closed=%s)",
+            kind, device_id, normal_close, conn.server_closed,
+        )
         if not normal_close and not conn.server_closed:
             other = manager.other(device_id, websocket)
             if other is not None:

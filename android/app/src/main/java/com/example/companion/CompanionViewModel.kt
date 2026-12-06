@@ -12,6 +12,7 @@ import com.example.companion.media.CameraPeer
 import com.example.companion.media.ProjectionHolder
 import com.example.companion.media.ScreenPeer
 import com.example.companion.media.SessionService
+import com.example.companion.media.sessionModes
 import com.example.companion.net.ApiClient
 import com.example.companion.net.ApiResult
 import com.example.companion.net.ChannelClient
@@ -68,6 +69,7 @@ data class CompanionUiState(
     val sessionError: String? = null,
     val joinScreen: String? = null,
     val log: List<String> = emptyList(),
+    val buildLabel: String = BuildConfig.BUILD_LABEL,
 )
 
 /** Pure state transition for an invalid/revoked token: clear pairing and return to the pairing screen. */
@@ -265,8 +267,20 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
             buildChannelUrl(baseUrl),
             token,
             onMessage = { onChannelMessage(it) },
-            onClose = { _, _ -> },
-            onFailure = { },
+            onClose = { code, _ ->
+                // The client already stops reconnecting on 4001/4004; surface it as a
+                // re-pair so the UI does not sit on a dead channel.
+                if (code == 4001 || code == 4004) mainHandler.post { onAuthError() }
+            },
+            onFailure = { t ->
+                android.util.Log.e("ChannelClient", "channel failure", t)
+            },
+            onStatus = { msg ->
+                android.util.Log.i("ChannelClient", msg)
+                mainHandler.post {
+                    _state.value = _state.value.copy(log = (_state.value.log + msg).takeLast(40))
+                }
+            },
         )
         NotificationReadService.channelSend = { channelClient.send(it) }
         val app = getApplication<Application>()
@@ -313,10 +327,10 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
             "camera" -> beginSession(id, "camera", ::startCameraPeer)
             "mic" -> beginSession(id, "mic", ::startMicPeer)
             "control" -> beginSession(id, "control", ::startControlPeer)
-            "files", "sms", "contacts", "calllog", "history" ->
-                _state.value = _state.value.copy(
-                    activeSession = ActiveSession(id, mode, "active"),
-                )
+            // Data modes answer with a one-shot channel snapshot (no peer, no consent
+            // lifecycle). They must not pin `activeSession`, otherwise a later
+            // screen/camera/mic/control request would be ignored while it is set.
+            "files", "sms", "contacts", "calllog", "history" -> Unit
         }
     }
 
@@ -455,7 +469,10 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         val epoch = sessionEpoch.incrementAndGet()
         _state.value = _state.value.copy(activeSession = ActiveSession(sessionId, mode, "starting"))
 
-        SessionService.start(getApplication(), mode)
+        // Only media modes need a typed foreground service. "control" (text capture)
+        // rides the AccessibilityService, and starting SessionService with its 0 (NONE)
+        // type would throw InvalidForegroundServiceTypeException on Android 14+.
+        if (mode in sessionModes()) SessionService.start(getApplication(), mode)
 
         viewModelScope.launch(coroutineExceptionHandler) {
             val id = sessionId.ifEmpty {

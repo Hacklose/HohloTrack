@@ -31,6 +31,7 @@ async def _sweep_loop() -> None:
     while True:
         try:
             await asyncio.to_thread(storage.expire_stale_sessions, sessions.SESSION_TTL_SECONDS)
+            await asyncio.to_thread(storage.expire_stale_pending_sessions, sessions.PENDING_SESSION_TTL_SECONDS)
         except DatabaseUnavailable:
             pass
         except Exception:

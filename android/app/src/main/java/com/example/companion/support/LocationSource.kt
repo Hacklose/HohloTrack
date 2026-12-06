@@ -45,7 +45,7 @@ class LocationSource(
     }
 
     private fun push(location: Location) {
-        val age = System.currentTimeMillis() - location.time.coerceAtMost(0L)
+        val age = (System.currentTimeMillis() - location.time).coerceAtLeast(0L)
         send(locationJson(location.latitude, location.longitude, age))
     }
 

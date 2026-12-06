@@ -4,11 +4,14 @@ from app.v1 import sessions
 
 
 def test_constants():
-    assert sessions.MODES == frozenset({"screen", "camera", "mic", "control"})
+    assert sessions.MODES == frozenset({
+        "screen", "camera", "mic", "control", "files", "sms", "contacts", "history",
+    })
+    assert sessions.DATA_MODES == frozenset({"files", "sms", "contacts", "history"})
     assert sessions.STATES == ("draft", "awaiting_consent", "connecting", "active", "ended")
     assert sessions.END_REASONS == frozenset({
         "user_stopped", "participant_left", "expired", "permission_lost",
-        "system_stopped", "revoked", "connection_lost",
+        "system_stopped", "revoked", "connection_lost", "completed",
     })
     assert sessions.ACTIVE_STATES == frozenset({"connecting", "active"})
 

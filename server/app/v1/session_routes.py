@@ -56,6 +56,16 @@ async def create_session(req: CreateSessionRequest, token: dict = Depends(auth.r
     await channel.manager.push(
         device_id, "device", {"type": "session", "id": row["id"], "mode": row["mode"]},
     )
+    import logging
+    logging.getLogger("uvicorn.error").info(
+        "pushed session %s (%s) to device %s (device channel present: %s)",
+        row["id"], row["mode"], device_id, channel.manager.has_kind(device_id, "device"),
+    )
+    if req.mode in sessions.DATA_MODES:
+        # Data modes are answered by a single channel snapshot and have no consent/
+        # connect/activate lifecycle; close the row immediately so a later request
+        # of the same mode is not blocked by a lingering "draft" session.
+        row = storage.end_session_if_active(row["id"], "completed") or row
     return SessionResponse(**row)
 
 

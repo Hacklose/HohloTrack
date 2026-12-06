@@ -1,6 +1,7 @@
 package com.example.companion
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
 import android.os.Build
@@ -60,6 +61,10 @@ class MainActivity : ComponentActivity() {
 
     private fun advanceWizard() {
         wizardStep.value += 1
+        if (wizardStep.value >= WIZARD_STEPS) {
+            getSharedPreferences("companion_ui", Context.MODE_PRIVATE)
+                .edit().putBoolean("wizard_done", true).apply()
+        }
     }
 
     private val accessibilityLauncher =
@@ -100,8 +105,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         KeepAliveService.bind(this)
-        if (Build.VERSION.SDK_INT >= 33) {
-            notificationsLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        // The one-time permission wizard must not re-run on every process restart.
+        if (getSharedPreferences("companion_ui", Context.MODE_PRIVATE).getBoolean("wizard_done", false)) {
+            wizardStep.value = WIZARD_STEPS
         }
         setContent {
             MaterialTheme {
@@ -155,6 +161,8 @@ class MainActivity : ComponentActivity() {
                         onEndSession = { model.endSession() },
                         onUnpair = {
                             wizardStep.value = 0
+                            getSharedPreferences("companion_ui", Context.MODE_PRIVATE)
+                                .edit().remove("wizard_done").apply()
                             model.unpair()
                         },
                     )
@@ -249,6 +257,7 @@ private fun PairingScreen(
         ) {
             Text("Android Device Companion", style = MaterialTheme.typography.headlineSmall)
             Text("Привязка устройства к серверу", style = MaterialTheme.typography.bodyMedium)
+            Text("Сборка: ${state.buildLabel}", style = MaterialTheme.typography.bodySmall)
 
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -325,6 +334,7 @@ private fun ConnectedScreen(
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text("ID: ${state.deviceId}", style = MaterialTheme.typography.bodyMedium)
+                    Text("Сборка: ${state.buildLabel}", style = MaterialTheme.typography.bodySmall)
                     Text(
                         when (state.connectionState) {
                             ConnectionState.CONNECTED ->
