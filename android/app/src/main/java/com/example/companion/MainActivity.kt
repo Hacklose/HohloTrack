@@ -5,6 +5,7 @@ import android.content.Intent
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -33,6 +34,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
@@ -42,25 +46,45 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 class MainActivity : ComponentActivity() {
     private val model: CompanionViewModel by viewModels()
 
+    /**
+     * One-time priming wizard, fixed order: 0 accessibility → 1 notification listener →
+     * 2 POST_NOTIFICATIONS → 3 camera → 4 microphone → 5 screen capture. Each request is
+     * issued exactly once; the panel drives sessions afterwards.
+     */
+    private val wizardStep = mutableIntStateOf(0)
+
+    private fun advanceWizard() {
+        wizardStep.value += 1
+    }
+
+    private val accessibilityLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { advanceWizard() }
+
+    private val notifyListenerLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { advanceWizard() }
+
     private val cameraLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted) model.startCamera()
             else Toast.makeText(this, "Нет разрешения на камеру", Toast.LENGTH_SHORT).show()
+            advanceWizard()
         }
 
     private val micLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted) model.startMic()
             else Toast.makeText(this, "Нет разрешения на микрофон", Toast.LENGTH_SHORT).show()
+            advanceWizard()
         }
 
     private val screenLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             model.startScreen(result.resultCode, result.data ?: Intent())
+            advanceWizard()
         }
 
     private val notificationsLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* best-effort */ }
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { advanceWizard() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -70,6 +94,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme {
                 val state by model.state.collectAsStateWithLifecycle()
+                val step by wizardStep
                 LaunchedEffect(state.joinScreen) {
                     if (state.joinScreen != null) {
                         val mgr = getSystemService(MediaProjectionManager::class.java)
@@ -78,6 +103,25 @@ class MainActivity : ComponentActivity() {
                 }
                 if (state.deviceId == null) {
                     PairingScreen(state, model::onUrlChange, model::onCodeChange, model::pair)
+                } else if (step < WIZARD_STEPS) {
+                    PermissionWizard(
+                        step = step,
+                        onAccessibility = {
+                            accessibilityLauncher.launch(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        },
+                        onNotifyListener = {
+                            notifyListenerLauncher.launch(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                        },
+                        onNotifications = {
+                            notificationsLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        },
+                        onCamera = { cameraLauncher.launch(Manifest.permission.CAMERA) },
+                        onMic = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                        onProjection = {
+                            val mgr = getSystemService(MediaProjectionManager::class.java)
+                            screenLauncher.launch(mgr.createScreenCaptureIntent())
+                        },
+                    )
                 } else {
                     ConnectedScreen(
                         state = state,
@@ -89,6 +133,69 @@ class MainActivity : ComponentActivity() {
                         onStartMic = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
                         onEndSession = { model.endSession() },
                     )
+                }
+            }
+        }
+    }
+
+    companion object {
+        /** Accessibility, listener, notifications, camera, microphone, projection. */
+        private const val WIZARD_STEPS = 6
+    }
+}
+
+private val wizardRows = listOf(
+    "Доступность" to "Удалённое управление тапами, свайпами и вводом текста",
+    "Слушатель уведомлений" to "Панель видит приходящие уведомления",
+    "Показывать уведомления" to "Разрешение показывать уведомления фоновой службе",
+    "Камера" to "Удалённое подглядывание камеры",
+    "Микрофон" to "Удалённое подслушивание",
+    "Захват экрана" to "Разрешение на захват экрана (MediaProjection)",
+)
+
+@Composable
+private fun PermissionWizard(
+    step: Int,
+    onAccessibility: () -> Unit,
+    onNotifyListener: () -> Unit,
+    onNotifications: () -> Unit,
+    onCamera: () -> Unit,
+    onMic: () -> Unit,
+    onProjection: () -> Unit,
+) {
+    val actions = listOf(
+        onAccessibility, onNotifyListener, onNotifications,
+        onCamera, onMic, onProjection,
+    )
+    Surface(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .systemBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Android Device Companion", style = MaterialTheme.typography.headlineSmall)
+            Text("Разрешения выдаются один раз", style = MaterialTheme.typography.bodyMedium)
+            wizardRows.forEachIndexed { index, (title, hint) ->
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(title, style = MaterialTheme.typography.titleMedium)
+                            Text(hint, style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (index == step) {
+                            Button(onClick = actions[index]) { Text("Разрешить") }
+                        } else if (index < step) {
+                            Text("Готово", style = MaterialTheme.typography.bodyMedium)
+                        } else {
+                            Text("Ожидание", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
                 }
             }
         }

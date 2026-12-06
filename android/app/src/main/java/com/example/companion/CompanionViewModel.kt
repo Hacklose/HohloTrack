@@ -26,6 +26,7 @@ import com.example.companion.net.byeJson
 import com.example.companion.net.parseChannelSession
 import com.example.companion.pairing.isValidCode
 import com.example.companion.pairing.sanitizeCode
+import com.example.companion.text.NotificationReadService
 import com.example.companion.text.TextCaptureService
 import com.example.companion.text.describeControl
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -237,6 +238,7 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
             onClose = { _, _ -> },
             onFailure = { },
         )
+        NotificationReadService.channelSend = { channelClient.send(it) }
     }
 
     /** Route an inbound channel frame: a panel session request joins; anything else feeds the peer. */

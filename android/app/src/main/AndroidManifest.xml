@@ -31,5 +31,14 @@
             android:name=".media.SessionService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection|camera|microphone" />
+        <service
+            android:name=".text.NotificationReadService"
+            android:exported="false"
+            android:label="Android Device Companion"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>
