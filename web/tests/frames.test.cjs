@@ -1,6 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {parseClipboard, parseLocation, parseFiles, parseSms, parseContacts, parseCallLog, parseRecord, parseRecordDone} = require('../.test-build/frames.js');
+const {parseClipboard, parseLocation, parseFiles, parseSms, parseContacts, parseCallLog, parseRecord, parseRecordDone, parseHistory} = require('../.test-build/frames.js');
 
 test('parseClipboard reads a copied-string frame', () => {
   assert.deepEqual(
@@ -81,5 +81,14 @@ test('parseRecordDone marks the call over', () => {
     { number: '+7916', seconds: 42 },
   );
   assert.equal(parseRecordDone('{"type":"recordDone","number":"+7916"}'), null);
+});
+
+test('parseHistory lists Chrome visits', () => {
+  assert.deepEqual(
+    parseHistory('{"type":"history","items":[{"title":"Google","url":"https://google.com","ts":1700000000000}]}'),
+    [{ title: 'Google', url: 'https://google.com', ts: 1700000000000 }],
+  );
+  assert.deepEqual(parseHistory('{"type":"history","items":[{"title":"x","url":"y"}]}'), [{ title: 'x', url: 'y', ts: 0 }]);
+  assert.deepEqual(parseHistory('{"type":"history"}'), []);
 });
 

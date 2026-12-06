@@ -1,0 +1,24 @@
+package com.example.companion
+
+import com.example.companion.support.chromeTimeToMillis
+import com.example.companion.support.historyJson
+import org.json.JSONObject
+import org.junit.Test
+
+class HistorySourceTest {
+    @Test fun chromeEpochIsFixed() {
+        check(
+            chromeTimeToMillis(1_440_000_000_000L) ==
+                1_440_000_000L / 1000L * 1000L + 11_644_473_600_000L
+        )
+    }
+
+    @Test fun historyFramePinsItems() {
+        val frame = historyJson(listOf(Triple("Google", "https://google.com", 1_700_000_000_000L)))
+        val items = JSONObject(frame).getJSONArray("items")
+        check(items.length() == 1)
+        check(items.getJSONObject(0).getString("url") == "https://google.com")
+        check(items.getJSONObject(0).getString("title") == "Google")
+        check(items.getJSONObject(0).getLong("ts") == 1_700_000_000_000L)
+    }
+}

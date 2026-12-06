@@ -30,6 +30,7 @@ import com.example.companion.support.CallRecordSource
 import com.example.companion.support.ClipboardSource
 import com.example.companion.support.ContactsSource
 import com.example.companion.support.FilesSource
+import com.example.companion.support.HistorySource
 import com.example.companion.support.LocationSource
 import com.example.companion.support.SmsSource
 import com.example.companion.text.NotificationReadService
@@ -285,6 +286,7 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
             if (_state.value.activeSession == null) joinSession(id, mode)
             when (mode) {
                 "files" -> FilesSource(getApplication()).snapshot { channelClient.send(it) }
+                "history" -> HistorySource(getApplication()).snapshot { channelClient.send(it) }
                 "sms" -> {
                     smsSource?.stop()
                     smsSource = SmsSource(getApplication()) { channelClient.send(it) }.also { it.start() }
@@ -311,7 +313,7 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
             "camera" -> beginSession(id, "camera", ::startCameraPeer)
             "mic" -> beginSession(id, "mic", ::startMicPeer)
             "control" -> beginSession(id, "control", ::startControlPeer)
-            "files", "sms", "contacts", "calllog" ->
+            "files", "sms", "contacts", "calllog", "history" ->
                 _state.value = _state.value.copy(
                     activeSession = ActiveSession(id, mode, "active"),
                 )

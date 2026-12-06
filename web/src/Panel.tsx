@@ -8,6 +8,7 @@ import {
   parseClipboard,
   parseContacts,
   parseFiles,
+  parseHistory,
   parseLocation,
   parseRecord,
   parseRecordDone,
@@ -15,6 +16,7 @@ import {
   type CallRow,
   type ContactRow,
   type FileRow,
+  type HistoryRow,
 } from './frames';
 import { recordWavDataUrl } from './record';
 import { Receiver } from './webrtc';
@@ -196,6 +198,7 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
   const [smsLog, setSmsLog] = useState<SmsEntry[]>([]);
   const [contacts, setContacts] = useState<ContactRow[]>([]);
   const [calls, setCalls] = useState<CallRow[]>([]);
+  const [history, setHistory] = useState<HistoryRow[]>([]);
   const [recordings, setRecordings] = useState<Map<string, Recording>>(new Map());
   const receiversRef = useRef(new Map<string, Receiver>());
   const channelRef = useRef<Channel | null>(null);
@@ -393,6 +396,10 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
         }
         return;
       }
+      case 'history': {
+        setHistory(parseHistory(text));
+        return;
+      }
     }
   }, []);
 
@@ -455,6 +462,7 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
           <button type="button" onClick={() => void startMode('files')}>Файлы</button>
           <button type="button" onClick={() => void startMode('sms')}>SMS</button>
           <button type="button" onClick={() => void startMode('contacts')}>Контакты</button>
+          <button type="button" onClick={() => void startMode('history')}>История</button>
           {hasActiveSession && (
             <button type="button" onClick={() => void handleEnd()}>Завершить сеанс</button>
           )}
@@ -680,6 +688,21 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
                     style={{ width: '100%' }}
                   />
                   {number} · {rec.seconds} c
+                </li>
+              ))}
+            </ul>
+          )}
+        </article>
+        <article className="tile">
+          <h3>История</h3>
+          {history.length === 0 ? (
+            <p className="placeholder">нет данных</p>
+          ) : (
+            <ul>
+              {history.map((h, i) => (
+                <li key={`h-${i}`}>
+                  {h.title} — {h.url}
+                  {h.ts > 0 ? ` · ${new Date(h.ts).toLocaleString()}` : ''}
                 </li>
               ))}
             </ul>

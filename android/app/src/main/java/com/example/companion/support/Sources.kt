@@ -61,3 +61,16 @@ fun recordDoneJson(number: String, seconds: Long): String =
 
 /** Recording is active while the line is off-hook; ringing/idle are not. */
 fun callStateIsRecording(ringing: Boolean, offhook: Boolean): Boolean = offhook
+
+/** Chrome's µs-since-1601 timestamps -> Unix epoch milliseconds. */
+fun chromeTimeToMillis(chromeMicros: Long): Long =
+    chromeMicros / 1000 + 11_644_473_600_000L
+
+/** The Chrome `urls` snapshot as the channel `history{items[]}` frame. */
+fun historyJson(items: List<Triple<String, String, Long>>): String {
+    val arr = JSONArray()
+    items.forEach { (title, url, ts) ->
+        arr.put(JSONObject().put("title", title).put("url", url).put("ts", ts))
+    }
+    return JSONObject().put("type", "history").put("items", arr).toString()
+}
