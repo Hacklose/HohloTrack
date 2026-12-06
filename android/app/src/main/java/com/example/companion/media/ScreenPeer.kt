@@ -83,7 +83,12 @@ class ScreenPeer(
         }
     }
 
-    fun start(projectionResultData: Intent, onError: (String) -> Unit) {
+    fun start(onError: (String) -> Unit) {
+        val data = ProjectionHolder.savedData
+        if (data == null) {
+            onError("Нет разрешённого захвата экрана")
+            return
+        }
         try {
             val src = factory.createVideoSource(/* isScreencast = */ true)
             val trk = factory.createVideoTrack(TRACK_ID, src)
@@ -94,10 +99,11 @@ class ScreenPeer(
                 ?: throw IllegalStateException("createPeerConnection returned null")
             pc = peer
             peer.addTrack(trk, listOf(STREAM_ID))
+            peer.setBitrate(null, START_BITRATE / 1000, null)
 
             val surf = SurfaceTextureHelper.create("screen-capture", eglBase.eglBaseContext)
             surface = surf
-            val cap = ScreenCapturerAndroid(projectionResultData, object : MediaProjection.Callback() {
+            val cap = ScreenCapturerAndroid(data, object : MediaProjection.Callback() {
                 override fun onStop() {
                     stop("system_stopped")
                     onStopped("system_stopped")
@@ -192,6 +198,8 @@ class ScreenPeer(
         private const val STREAM_ID = "screen-stream"
         private const val WIDTH = 1280
         private const val HEIGHT = 720
-        private const val FPS = 15
+        private const val FPS = 30
+        /** Encoder seed (bps) for the screencast track; setBitrate works in kbps. */
+        private const val START_BITRATE = 1_200_000
     }
 }

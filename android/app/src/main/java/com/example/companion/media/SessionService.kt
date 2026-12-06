@@ -57,7 +57,7 @@ class SessionService : Service() {
             .setOngoing(true)
             .build()
         startForeground(NOTIFICATION_ID, notification, serviceType(mode))
-        return START_NOT_STICKY
+        return START_STICKY
     }
 
     override fun onDestroy() {

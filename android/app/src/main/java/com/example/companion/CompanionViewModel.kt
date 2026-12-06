@@ -9,6 +9,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.companion.media.AudioPeer
 import com.example.companion.media.CameraPeer
+import com.example.companion.media.ProjectionHolder
 import com.example.companion.media.ScreenPeer
 import com.example.companion.media.SessionService
 import com.example.companion.net.ApiClient
@@ -138,8 +139,10 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
     val state: StateFlow<CompanionUiState> = _state.asStateFlow()
 
     init {
-        // Resume the periodic telemetry loop after a restart (stored token + persisted URL),
-        // but refuse cleartext HTTP to a non-LAN host.
+        // Restore the persisted screen-capture grant (survives process death),
+        // then resume the periodic telemetry loop after a restart (stored token
+        // + persisted URL), refusing cleartext HTTP to a non-LAN host.
+        ProjectionHolder.attach(getApplication())
         val token = stored
         val url = token?.serverUrl
         if (token != null && url != null) {
@@ -266,18 +269,21 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
             _state.value = _state.value.copy(sessionError = "Не получено разрешение на захват экрана")
             return
         }
+        ProjectionHolder.save(projectionResultCode, projectionData)
         val pendingId = _state.value.joinScreen
         _state.value = _state.value.copy(joinScreen = null)
-        beginSession(pendingId ?: "", "screen") { onError ->
-            val peer = ScreenPeer(
-                getApplication(), eglBase, peerFactory,
-                sendSignal = { signalingClient.send(it) },
-                onStopped = { endSession(it) },
-            )
-            peerHandleSignal = peer::handleSignal
-            peerStop = peer::stop
-            peer.start(projectionData, onError)
-        }
+        beginSession(pendingId ?: "", "screen", ::startScreenPeer)
+    }
+
+    private fun startScreenPeer(onError: (String) -> Unit) {
+        val peer = ScreenPeer(
+            getApplication(), eglBase, peerFactory,
+            sendSignal = { signalingClient.send(it) },
+            onStopped = { endSession(it) },
+        )
+        peerHandleSignal = peer::handleSignal
+        peerStop = peer::stop
+        peer.start(onError)
     }
 
     private fun startCameraPeer(onError: (String) -> Unit) {
