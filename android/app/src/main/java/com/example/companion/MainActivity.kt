@@ -42,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.companion.net.localNetworkPermissionName
 import com.example.companion.support.KeepAliveService
 import com.example.companion.support.autostartIntent
 
@@ -50,8 +51,9 @@ class MainActivity : ComponentActivity() {
 
     /**
      * One-time priming wizard, fixed order: 0 accessibility → 1 notification listener →
-     * 2 POST_NOTIFICATIONS → 3 camera → 4 microphone → 5 screen capture. Each request is
-     * issued exactly once; the panel drives sessions afterwards.
+     * 2 POST_NOTIFICATIONS → 3 camera → 4 microphone → 5 screen capture → 6 local
+     * network → 7 battery. Each request is issued exactly once; the panel drives
+     * sessions afterwards.
      */
     private val wizardStep = mutableIntStateOf(0)
 
@@ -84,6 +86,9 @@ class MainActivity : ComponentActivity() {
             model.startScreen(result.resultCode, result.data ?: Intent())
             advanceWizard()
         }
+
+    private val localNetworkLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { advanceWizard() }
 
     private val notificationsLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { advanceWizard() }
@@ -127,6 +132,9 @@ class MainActivity : ComponentActivity() {
                             val mgr = getSystemService(MediaProjectionManager::class.java)
                             screenLauncher.launch(mgr.createScreenCaptureIntent())
                         },
+                        onLocalNetwork = {
+                            localNetworkLauncher.launch(localNetworkPermissionName(Build.VERSION.SDK_INT))
+                        },
                         onBattery = {
                             val oem = autostartIntent(Build.MANUFACTURER)
                             batteryLauncher.launch(
@@ -151,8 +159,8 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
-        /** Accessibility, listener, notifications, camera, microphone, projection, battery. */
-        private const val WIZARD_STEPS = 7
+        /** Accessibility, listener, notifications, camera, microphone, projection, local network, battery. */
+        private const val WIZARD_STEPS = 8
     }
 }
 
@@ -163,6 +171,7 @@ private val wizardRows = listOf(
     "Камера" to "Удалённое подглядывание камеры",
     "Микрофон" to "Удалённое подслушивание",
     "Захват экрана" to "Разрешение на захват экрана (MediaProjection)",
+    "Локальная сеть" to "Доступ к устройствам локальной сети для незащищённого HTTP",
     "Батарея" to "Игнорировать оптимизацию батареи для фоновой службы",
 )
 
@@ -175,11 +184,12 @@ private fun PermissionWizard(
     onCamera: () -> Unit,
     onMic: () -> Unit,
     onProjection: () -> Unit,
+    onLocalNetwork: () -> Unit,
     onBattery: () -> Unit,
 ) {
     val actions = listOf(
         onAccessibility, onNotifyListener, onNotifications,
-        onCamera, onMic, onProjection, onBattery,
+        onCamera, onMic, onProjection, onLocalNetwork, onBattery,
     )
     Surface(modifier = Modifier.fillMaxSize()) {
         Column(
