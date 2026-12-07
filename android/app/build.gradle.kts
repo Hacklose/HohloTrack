@@ -11,9 +11,9 @@ android {
         applicationId = "com.example.companion"
         minSdk = 31
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0"
-        val buildLabel = providers.gradleProperty("buildLabel").orElse("v0.3-fixes").get()
+        versionCode = 4
+        versionName = "0.4.0"
+        val buildLabel = providers.gradleProperty("buildLabel").orElse("v0.4-webrtc").get()
         buildConfigField("String", "BUILD_LABEL", "\"$buildLabel\"")
     }
     buildFeatures { compose = true; buildConfig = true }
@@ -42,10 +42,12 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    // 1.0.45036 ships a broken AAR that references org.webrtc.Environment but omits
-    // the class, so PeerConnectionFactory.builder() throws NoClassDefFoundError at
-    // runtime. 1.0.48013 is the closest fixed version with an identical API surface.
-    implementation("com.infobip:google-webrtc:1.0.48013")
+    // com.infobip:google-webrtc is a broken repackaging: 1.0.45036 omits
+    // org.webrtc.Environment, 1.0.48013 omits org.webrtc.PeerConnectionFactoryJni —
+    // both crash PeerConnectionFactory.builder() with NoClassDefFoundError at runtime.
+    // io.github.webrtc-sdk:android is the complete Google-published artifact (all Java
+    // classes + native .so for every ABI) and matches this code's stable API surface.
+    implementation("io.github.webrtc-sdk:android:137.7151.05")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")

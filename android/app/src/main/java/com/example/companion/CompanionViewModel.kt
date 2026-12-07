@@ -32,6 +32,7 @@ import com.example.companion.support.ClipboardSource
 import com.example.companion.support.ContactsSource
 import com.example.companion.support.FilesSource
 import com.example.companion.support.HistorySource
+import com.example.companion.support.KeepAliveService
 import com.example.companion.support.LocationSource
 import com.example.companion.support.SmsSource
 import com.example.companion.text.NotificationReadService
@@ -230,6 +231,7 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         tokenStore.clear()
         stored = null
         channelClient.close()
+        KeepAliveService.stop(getApplication())
         _state.value = _state.value.unpaired()
     }
 
@@ -290,6 +292,9 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         clipboardSource = ClipboardSource(app, { channelClient.send(it) }).also { it.start() }
         callRecordSource?.stopAll()
         callRecordSource = CallRecordSource(app, { channelClient.send(it) }).also { it.start() }
+        // Pin a foreground notification so the phone's OS does not kill the process
+        // (and the long-lived channel socket) while backgrounded.
+        KeepAliveService.start(app)
     }
 
     /** Route an inbound channel frame: a panel session request joins; anything else feeds the peer. */
@@ -565,6 +570,14 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
 
     override fun onCleared() {
         endSession("system_stopped")
+        // Full teardown of the channel + its watchers so a re-created ViewModel (swipe
+        // away then reopen) does not leave a second live socket fighting the new one for
+        // the server slot.
+        channelClient.close()
+        locationSource?.stop()
+        clipboardSource?.stop()
+        callRecordSource?.stopAll()
+        KeepAliveService.stop(getApplication())
         ioScopeJob.cancel()
         if (eglBaseLazy.isInitialized()) runCatching { eglBase.release() }
         if (peerFactoryLazy.isInitialized()) runCatching { peerFactory.dispose() }

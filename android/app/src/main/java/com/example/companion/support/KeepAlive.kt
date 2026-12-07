@@ -1,9 +1,13 @@
 package com.example.companion.support
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.ServiceConnection
+import android.content.pm.ServiceInfo
 import android.os.IBinder
 
 /**
@@ -24,24 +28,50 @@ fun autostartIntent(manufacturer: String): Intent? {
     return Intent().apply { setComponent(ComponentName("", cls)) }
 }
 
-/** Companion service: a bound service keeps the app process resident. */
-class KeepAliveService : android.app.Service() {
-
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+/**
+ * Foreground keep-alive: pins a low-importance notification so Android keeps the
+ * app process (and thus the pairing-channel WebSocket) alive while the phone is
+ * backgrounded or the screen is off. Without it, Doze / aggressive OEM battery
+ * managers abort the long-lived socket ("SocketException: Software caused
+ * connection abort") while short-lived HTTP telemetry keeps working.
+ */
+class KeepAliveService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL_ID, "Companion", NotificationManager.IMPORTANCE_MIN)
+        )
+        val notification = Notification.Builder(this, CHANNEL_ID)
+            .setContentTitle("Устройство подключено")
+            .setContentText("Канал активен для веб-панели")
+            .setSmallIcon(android.R.drawable.ic_menu_compass)
+            .setOngoing(true)
+            .build()
+        startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        runCatching {
+            (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIFICATION_ID)
+        }
+        super.onDestroy()
+    }
+
     companion object {
-        /** Bind the keep-alive companion when the app shell starts. */
-        fun bind(context: Context) {
-            context.bindService(
-                Intent(context, KeepAliveService::class.java),
-                object : ServiceConnection {
-                    override fun onServiceConnected(name: ComponentName?, service: IBinder?) = Unit
-                    override fun onServiceDisconnected(name: ComponentName?) = Unit
-                },
-                Context.BIND_AUTO_CREATE,
-            )
+        const val CHANNEL_ID = "keepalive"
+        const val NOTIFICATION_ID = 2
+
+        /** Start (or re-pin) the foreground keep-alive. Safe to call repeatedly. */
+        fun start(context: Context) {
+            context.startForegroundService(Intent(context, KeepAliveService::class.java))
+        }
+
+        fun stop(context: Context) {
+            context.stopService(Intent(context, KeepAliveService::class.java))
         }
     }
 }

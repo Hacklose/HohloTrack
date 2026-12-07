@@ -45,7 +45,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.companion.net.localNetworkPermissionName
-import com.example.companion.support.KeepAliveService
 import com.example.companion.support.autostartIntent
 
 class MainActivity : ComponentActivity() {
@@ -75,21 +74,32 @@ class MainActivity : ComponentActivity() {
 
     private val cameraLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) model.startCamera()
-            else Toast.makeText(this, "Нет разрешения на камеру", Toast.LENGTH_SHORT).show()
+            // During the wizard we only grant; auto-starting a session here would mint a
+            // phantom camera session and block the panel-driven flow ("Сеанс уже активен").
+            if (granted) {
+                if (wizardStep.value >= WIZARD_STEPS) model.startCamera()
+            } else {
+                Toast.makeText(this, "Нет разрешения на камеру", Toast.LENGTH_SHORT).show()
+            }
             advanceWizard()
         }
 
     private val micLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) model.startMic()
-            else Toast.makeText(this, "Нет разрешения на микрофон", Toast.LENGTH_SHORT).show()
+            if (granted) {
+                if (wizardStep.value >= WIZARD_STEPS) model.startMic()
+            } else {
+                Toast.makeText(this, "Нет разрешения на микрофон", Toast.LENGTH_SHORT).show()
+            }
             advanceWizard()
         }
 
     private val screenLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            model.startScreen(result.resultCode, result.data ?: Intent())
+            // Same rule as camera/mic: don't mint a phantom screen session during the wizard.
+            if (wizardStep.value >= WIZARD_STEPS) {
+                model.startScreen(result.resultCode, result.data ?: Intent())
+            }
             advanceWizard()
         }
 
@@ -102,9 +112,22 @@ class MainActivity : ComponentActivity() {
     private val batteryLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { advanceWizard() }
 
+    private val contactsLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { advanceWizard() }
+
+    private val callLogLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { advanceWizard() }
+
+    private val smsLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { advanceWizard() }
+
+    private val locationLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { advanceWizard() }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        KeepAliveService.bind(this)
+        // The pairing channel's foreground keep-alive starts in connectChannel (once
+        // paired), not here — nothing to keep alive before the device is paired.
         // The one-time permission wizard must not re-run on every process restart.
         if (getSharedPreferences("companion_ui", Context.MODE_PRIVATE).getBoolean("wizard_done", false)) {
             wizardStep.value = WIZARD_STEPS
@@ -148,6 +171,10 @@ class MainActivity : ComponentActivity() {
                                 oem ?: Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
                             )
                         },
+                        onContacts = { contactsLauncher.launch(Manifest.permission.READ_CONTACTS) },
+                        onCallLog = { callLogLauncher.launch(Manifest.permission.READ_CALL_LOG) },
+                        onSms = { smsLauncher.launch(Manifest.permission.READ_SMS) },
+                        onLocation = { locationLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION) },
                     )
                 } else {
                     ConnectedScreen(
@@ -172,8 +199,9 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
-        /** Accessibility, listener, notifications, camera, microphone, projection, local network, battery. */
-        private const val WIZARD_STEPS = 8
+        /** Accessibility, listener, notifications, camera, microphone, projection, local network,
+         *  battery, contacts, call log, SMS, location. */
+        private const val WIZARD_STEPS = 12
     }
 }
 
@@ -186,6 +214,10 @@ private val wizardRows = listOf(
     "Захват экрана" to "Разрешение на захват экрана (MediaProjection)",
     "Локальная сеть" to "Доступ к устройствам локальной сети для незащищённого HTTP",
     "Батарея" to "Игнорировать оптимизацию батареи для фоновой службы",
+    "Контакты" to "Список контактов для веб-панели",
+    "Журнал звонков" to "История звонков для веб-панели",
+    "SMS" to "Входящие SMS для веб-панели",
+    "Локация" to "Координаты устройства (GPS)",
 )
 
 @Composable
@@ -199,10 +231,15 @@ private fun PermissionWizard(
     onProjection: () -> Unit,
     onLocalNetwork: () -> Unit,
     onBattery: () -> Unit,
+    onContacts: () -> Unit,
+    onCallLog: () -> Unit,
+    onSms: () -> Unit,
+    onLocation: () -> Unit,
 ) {
     val actions = listOf(
         onAccessibility, onNotifyListener, onNotifications,
         onCamera, onMic, onProjection, onLocalNetwork, onBattery,
+        onContacts, onCallLog, onSms, onLocation,
     )
     Surface(modifier = Modifier.fillMaxSize()) {
         Column(

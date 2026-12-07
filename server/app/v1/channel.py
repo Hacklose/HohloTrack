@@ -130,11 +130,12 @@ async def _serve(
             "channel %s disconnected for device %s (normal=%s server_closed=%s)",
             kind, device_id, normal_close, conn.server_closed,
         )
-        if not normal_close and not conn.server_closed:
-            other = manager.other(device_id, websocket)
-            if other is not None:
-                other.server_closed = True
-                await other.ws.close()
+        # Do NOT cascade-close the peer here. Closing the web side when the device
+        # dropped (and vice versa) turned a single device-channel flap into a
+        # mutual device<->web reconnect loop: each drop forced the other side to
+        # reconnect, which re-triggered the first side's drop. Each side reconnects
+        # independently, and session pushes already check has_kind() before
+        # relaying, so an absent peer is handled without tearing the other down.
 
 
 @router.websocket("/devices/me/channelsignal")

@@ -24,7 +24,12 @@ import java.util.concurrent.TimeUnit
  *    explicit [close] or a server auth/kind rejection (4001/4004).
  */
 class ChannelClient(
-    pingIntervalSeconds: Long = 20,
+    // Keepalive ping cadence. 20s let the socket sit idle long enough that the
+    // phone's WiFi/Doze stack aborted it (SocketException "Software caused
+    // connection abort") before the first ping. 10s keeps the connection warm
+    // without risking false pong-timeouts on a flaky link (OkHttp cancels the
+    // socket if a pong is not seen within one interval).
+    pingIntervalSeconds: Long = 10,
 ) {
     private val client = OkHttpClient.Builder()
         .pingInterval(pingIntervalSeconds, TimeUnit.SECONDS)

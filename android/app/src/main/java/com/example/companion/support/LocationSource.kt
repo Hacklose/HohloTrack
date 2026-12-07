@@ -34,8 +34,12 @@ class LocationSource(
                 this,
             )
         }
-        lastFix = manager.getLastKnownLocation(LocationManager.PASSIVE_PROVIDER)
-            ?: manager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+        // getLastKnownLocation throws SecurityException without a location permission
+        // (granted later in the wizard), so guard it like the registration calls above.
+        lastFix = runCatching {
+            manager.getLastKnownLocation(LocationManager.PASSIVE_PROVIDER)
+                ?: manager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+        }.getOrNull()
         lastFix?.let { push(it) }
     }
 
