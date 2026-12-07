@@ -12,6 +12,8 @@ export class Receiver {
   private pc: RTCPeerConnection | null = null;
   private closed = false;
   private offerHandled = false;
+  private remoteSet = false;
+  private pendingCandidates: { candidate: string; sdpMid: string | null; sdpMLineIndex: number }[] = [];
   private onClosed: (reason: string) => void = () => {};
 
   /** Open the signaling WS and start negotiating once the Android peer's offer arrives. */
@@ -24,6 +26,8 @@ export class Receiver {
   ): void {
     this.closed = false;
     this.offerHandled = false;
+    this.remoteSet = false;
+    this.pendingCandidates = [];
     this.onClosed = onClosed;
 
     const ws = new WebSocket(wsUrl(signalWsUrl), [token]);
@@ -90,6 +94,20 @@ export class Receiver {
     this.offerHandled = true;
     try {
       await pc.setRemoteDescription({ type: sdp.type as RTCSdpType, sdp: sdp.sdp });
+      this.remoteSet = true;
+      // Flush ICE candidates that arrived while the remote description was pending;
+      // addIceCandidate() throws InvalidStateError before the remote description is
+      // set, and the Android peer stops reoffering once it sees the answer, so a
+      // dropped candidate here would be lost for good (intermittent no-media).
+      const queued = this.pendingCandidates;
+      this.pendingCandidates = [];
+      for (const c of queued) {
+        try {
+          await pc.addIceCandidate({ candidate: c.candidate, sdpMid: c.sdpMid, sdpMLineIndex: c.sdpMLineIndex });
+        } catch {
+          // A malformed candidate is still invalid after the flush; ignore it.
+        }
+      }
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
       this.send(answerJson(answer.type, answer.sdp ?? ''));
@@ -105,6 +123,10 @@ export class Receiver {
     if (!isObject(c)) return;
     if (typeof c.sdpMLineIndex !== 'number' || typeof c.candidate !== 'string') return;
     const sdpMid = typeof c.sdpMid === 'string' ? c.sdpMid : null;
+    if (!this.remoteSet) {
+      this.pendingCandidates.push({ candidate: c.candidate, sdpMid, sdpMLineIndex: c.sdpMLineIndex });
+      return;
+    }
     try {
       await pc.addIceCandidate({ candidate: c.candidate, sdpMid, sdpMLineIndex: c.sdpMLineIndex });
     } catch {

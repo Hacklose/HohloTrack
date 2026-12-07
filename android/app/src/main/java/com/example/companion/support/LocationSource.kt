@@ -21,6 +21,16 @@ class LocationSource(
     fun start() {
         val manager = context.getSystemService(LocationManager::class.java) ?: return
         runCatching {
+            // GPS alone needs a satellite fix (rare indoors); NETWORK_PROVIDER gives a
+            // cell/Wi-Fi fix almost immediately, and PASSIVE reuses any fix another app
+            // has already obtained. Together they make "location" work on a phone sitting
+            // on a desk where GPS never locks.
+            manager.requestLocationUpdates(
+                LocationManager.NETWORK_PROVIDER,
+                5_000L,
+                100f,
+                this,
+            )
             manager.requestLocationUpdates(
                 LocationManager.GPS_PROVIDER,
                 5_000L,
@@ -37,8 +47,9 @@ class LocationSource(
         // getLastKnownLocation throws SecurityException without a location permission
         // (granted later in the wizard), so guard it like the registration calls above.
         lastFix = runCatching {
-            manager.getLastKnownLocation(LocationManager.PASSIVE_PROVIDER)
+            manager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
                 ?: manager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+                ?: manager.getLastKnownLocation(LocationManager.PASSIVE_PROVIDER)
         }.getOrNull()
         lastFix?.let { push(it) }
     }

@@ -44,7 +44,9 @@ class CameraPeer(
     private val reofferHandler = Handler(Looper.getMainLooper())
     @Volatile private var offer: String? = null
     private val iceCandidates = CopyOnWriteArrayList<String>()
+    private val pendingRemoteCandidates = CopyOnWriteArrayList<IceCandidate>()
     @Volatile private var answered = false
+    @Volatile private var remoteSet = false
 
     private val eventsHandler = object : CameraVideoCapturer.CameraEventsHandler {
         override fun onCameraError(errorDescription: String) {
@@ -150,18 +152,33 @@ class CameraPeer(
                     )
                     answered = true
                     reofferHandler.removeCallbacks(reoffer)
-                    pc?.setRemoteDescription(object : SdpObserver {
+                    val conn = pc ?: return
+                    conn.setRemoteDescription(object : SdpObserver {
                         override fun onCreateSuccess(p0: SessionDescription?) = Unit
-                        override fun onSetSuccess() = Unit
+                        override fun onSetSuccess() {
+                            remoteSet = true
+                            val queued = pendingRemoteCandidates
+                            pendingRemoteCandidates.clear()
+                            for (candidate in queued) {
+                                runCatching { conn.addIceCandidate(candidate) }
+                            }
+                        }
                         override fun onCreateFailure(p0: String?) = Unit
                         override fun onSetFailure(p0: String?) = Unit
                     }, desc)
                 }
                 "ice" -> {
                     val c = obj.optJSONObject("candidate") ?: return
-                    pc?.addIceCandidate(
-                        IceCandidate(c.optString("sdpMid", ""), c.getInt("sdpMLineIndex"), c.getString("candidate"))
+                    val candidate = IceCandidate(
+                        c.optString("sdpMid", ""),
+                        c.getInt("sdpMLineIndex"),
+                        c.getString("candidate"),
                     )
+                    if (!remoteSet) {
+                        pendingRemoteCandidates.add(candidate)
+                    } else {
+                        runCatching { pc?.addIceCandidate(candidate) }
+                    }
                 }
                 "bye" -> {
                     stop("participant_left")
@@ -177,6 +194,8 @@ class CameraPeer(
         if (stopped) return
         stopped = true
         answered = true
+        remoteSet = false
+        pendingRemoteCandidates.clear()
         reofferHandler.removeCallbacks(reoffer)
         runCatching { capturer?.stopCapture() }
         capturer?.dispose()

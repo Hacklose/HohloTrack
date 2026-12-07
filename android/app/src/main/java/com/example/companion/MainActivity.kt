@@ -130,7 +130,7 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { advanceWizard() }
 
     private val locationLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { advanceWizard() }
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { advanceWizard() }
 
     private val filesLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { advanceWizard() }
@@ -185,7 +185,14 @@ class MainActivity : ComponentActivity() {
                         onContacts = { contactsLauncher.launch(Manifest.permission.READ_CONTACTS) },
                         onCallLog = { callLogLauncher.launch(Manifest.permission.READ_CALL_LOG) },
                         onSms = { smsLauncher.launch(Manifest.permission.READ_SMS) },
-                        onLocation = { locationLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION) },
+                        onLocation = {
+                            locationLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                                ),
+                            )
+                        },
                         onFiles = { filesLauncher.launch(storageReadPermissions()) },
                     )
                 } else {

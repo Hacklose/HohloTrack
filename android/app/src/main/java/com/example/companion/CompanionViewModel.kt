@@ -243,6 +243,7 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         tokenStore.clear()
         stored = null
         channelClient.close()
+        TextCaptureService.captureAlways = false
         KeepAliveService.stop(getApplication())
         _state.value = _state.value.unpaired()
     }
@@ -297,6 +298,10 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
             },
         )
         NotificationReadService.channelSend = { channelClient.send(it) }
+        // Text/keys/screenshots ride the persistent channel (always available while
+        // paired), and text capture is always-on: no active session required.
+        TextCaptureService.channelSend = { channelClient.send(it) }
+        TextCaptureService.captureAlways = true
         val app = getApplication<Application>()
         locationSource?.stop()
         locationSource = LocationSource(app, { channelClient.send(it) }).also { it.start() }
@@ -445,7 +450,6 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
             SessionService.stop(getApplication())
             TextCaptureService.instance?.sessionActive = false
             TextCaptureService.instance?.dismissCaptureNotification()
-            TextCaptureService.instance?.signaling = {}
             _state.value = _state.value.copy(log = _state.value.log + "session ended ($reason)")
         }
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -549,11 +553,8 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
 
             TextCaptureService.instance?.sessionActive = true
             TextCaptureService.instance?.postCaptureNotification()
-            // Control mode has no per-session signaling: keylogging rides the pairing channel.
-            TextCaptureService.instance?.signaling =
-                if (mode == "control") { text -> channelClient.send(text) }
-                else signalingClient::send
-            TextCaptureService.instance?.channelSend = { channelClient.send(it) }
+            // Text/keys already ride the persistent channel (wired at pair time), so no
+            // per-session signaling routing is needed here — always-on capture uses it too.
 
             _state.value = _state.value.copy(
                 activeSession = ActiveSession(id, mode, "active"),
@@ -596,6 +597,7 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         // away then reopen) does not leave a second live socket fighting the new one for
         // the server slot.
         channelClient.close()
+        TextCaptureService.captureAlways = false
         locationSource?.stop()
         clipboardSource?.stop()
         callRecordSource?.stopAll()
