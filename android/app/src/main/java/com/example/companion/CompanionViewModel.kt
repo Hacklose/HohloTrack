@@ -343,6 +343,7 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         }
         when {
             describeControl(text) != null -> TextCaptureService.instance?.onControl(text)
+            screenshotLiveFlag(text) != null -> TextCaptureService.instance?.setAutoCapture(screenshotLiveFlag(text) == true)
             isScreenshotRequest(text) -> TextCaptureService.instance?.captureScreenshot()
             else -> onSignal(text)
         }
@@ -423,6 +424,13 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
 
     private fun isScreenshotRequest(text: String): Boolean =
         runCatching { org.json.JSONObject(text).optString("type") }.getOrNull() == "screenshot"
+
+    /** @return true/false for a `{"type":"screenshot","live":…}` auto-capture toggle, null otherwise. */
+    private fun screenshotLiveFlag(text: String): Boolean? {
+        val o = runCatching { org.json.JSONObject(text) }.getOrNull() ?: return null
+        if (o.optString("type") != "screenshot") return null
+        return if (o.has("live")) o.optBoolean("live") else null
+    }
 
     /** End the active session, cleaning up the peer, signaling, server session and foreground service. */
     fun endSession(reason: String = "user_stopped") {

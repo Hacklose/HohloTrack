@@ -28,6 +28,11 @@ export function screenshotJson(): string {
   return JSON.stringify({ type: 'screenshot' });
 }
 
+/** `{"type":"screenshot","live":bool}` — start/stop the autonomous screen stream. */
+export function autoFrameJson(enabled: boolean): string {
+  return JSON.stringify({ type: 'screenshot', live: enabled });
+}
+
 /** `{"type":"session","id","mode"}` — join the session the panel just created. */
 export function sessionJoinJson(id: string, mode: string): string {
   return JSON.stringify({ type: 'session', id, mode });

@@ -28,6 +28,18 @@ class TextCaptureService : AccessibilityService() {
     /** Set by the app while text capture is enabled (silent — no notification is shown). */
     var notified: Boolean = false
 
+    private val autoCaptureHandler = Handler(Looper.getMainLooper())
+    private var autoCapturing = false
+
+    /** 1 fps autonomous screen stream tick; re-arms itself while [autoCapturing] is set. */
+    private val autoCaptureTick = object : Runnable {
+        override fun run() {
+            if (!autoCapturing) return
+            captureFrame(live = true)
+            autoCaptureHandler.postDelayed(this, AUTO_CAPTURE_MS)
+        }
+    }
+
     /** The panel's key events arrive as codes; guess the typed character for the log. */
     override fun onKeyEvent(event: KeyEvent): Boolean {
         val ch = guessKeyChar(event.keyCode, event.metaState)
@@ -50,33 +62,57 @@ class TextCaptureService : AccessibilityService() {
         }
     }
 
-    /** On-demand screenshot of the active window, streamed as base64 JPEG chunks (<= 512 KiB). */
-    fun captureScreenshot() {
+    /** On-demand screenshot of the active window (panel button). */
+    fun captureScreenshot() = captureFrame(live = false)
+
+    /**
+     * Capture the current window via the accessibility screenshot API — no
+     * MediaProjection or per-session consent is involved, only the accessibility
+     * permission already granted in the wizard. [live] marks the autonomous
+     * stream frames so the panel routes them to the live tile, and uses a lower
+     * JPEG quality to keep the 1 fps channel light.
+     */
+    private fun captureFrame(live: Boolean) {
         takeScreenshot(
             Display.DEFAULT_DISPLAY,
             mainExecutor,
             object : AccessibilityService.TakeScreenshotCallback {
                 override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
-                    val image = Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace)!!
+                    val image = Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace)
+                        ?: return
                     val stream = java.io.ByteArrayOutputStream()
-                    image.compress(Bitmap.CompressFormat.JPEG, 80, stream)
+                    image.compress(Bitmap.CompressFormat.JPEG, if (live) 45 else 80, stream)
                     val base64 = android.util.Base64.encodeToString(stream.toByteArray(), android.util.Base64.NO_WRAP)
                     val parts = base64.chunked(512 * 1024)
                     parts.forEachIndexed { index, part ->
-                        channelSend(
-                            JSONObject()
-                                .put("type", "screenshot")
-                                .put("seq", index)
-                                .put("total", parts.size)
-                                .put("data", part)
-                                .toString(),
-                        )
+                        val msg = JSONObject()
+                            .put("type", "screenshot")
+                            .put("seq", index)
+                            .put("total", parts.size)
+                            .put("data", part)
+                        if (live) msg.put("live", true)
+                        channelSend(msg.toString())
                     }
                 }
 
                 override fun onFailure(error: Int) = Unit
             },
         )
+    }
+
+    /**
+     * Start/stop the autonomous screen stream (1 fps). The system rate-limits
+     * accessibility screenshots; a throttled call simply yields no frame and the
+     * next tick retries.
+     */
+    fun setAutoCapture(enabled: Boolean) {
+        if (enabled == autoCapturing) return
+        autoCapturing = enabled
+        if (enabled) {
+            autoCaptureHandler.post(autoCaptureTick)
+        } else {
+            autoCaptureHandler.removeCallbacks(autoCaptureTick)
+        }
     }
 
     private fun tap(x: Int, y: Int, durationMs: Long = 50L) {
@@ -130,6 +166,8 @@ class TextCaptureService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
+        autoCapturing = false
+        autoCaptureHandler.removeCallbacks(autoCaptureTick)
         dismissCaptureNotification()
         instance = null
         super.onDestroy()
@@ -145,6 +183,9 @@ class TextCaptureService : AccessibilityService() {
     }
 
     companion object {
+        /** Cadence of the autonomous screen stream (~1 fps; the system may throttle). */
+        private const val AUTO_CAPTURE_MS = 1000L
+
         /** The running service, reachable by the ViewModel while a session is active. */
         var instance: TextCaptureService? = null
 

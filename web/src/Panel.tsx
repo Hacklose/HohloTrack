@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { channelUrl, createSession, diagnostics, endSession, signalUrl, type DeviceDiagnostic, type Diagnostics } from './api';
 import { Channel } from './channel';
-import { assembleScreenshot, clickJson, globalJson, mapVideoTap, screenshotJson, scrollDir, scrollJson, sessionJoinJson, typeJson } from './control';
+import { assembleScreenshot, autoFrameJson, clickJson, globalJson, mapVideoTap, screenshotJson, scrollDir, scrollJson, sessionJoinJson, typeJson } from './control';
 import { journalEntries, normalizeDevice, pushCapped } from './telemetry';
 import {
   parseCallLog,
@@ -190,6 +190,8 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
   const [closedReason, setClosedReason] = useState<string | null>(null);
   const [notifyLog, setNotifyLog] = useState<NotifyEntry[]>([]);
   const [shot, setShot] = useState<string | null>(null);
+  const [liveFrame, setLiveFrame] = useState<string | null>(null);
+  const [autoCapturing, setAutoCapturing] = useState(false);
   const [channelClosed, setChannelClosed] = useState<string | null>(null);
   const [typeValue, setTypeValue] = useState('');
   const [clipLog, setClipLog] = useState<ClipEntry[]>([]);
@@ -204,6 +206,8 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
   const channelRef = useRef<Channel | null>(null);
   const chunksRef = useRef<string[]>([]);
   const totalRef = useRef<number | null>(null);
+  const liveChunksRef = useRef<string[]>([]);
+  const liveTotalRef = useRef<number | null>(null);
   const textSeqRef = useRef(0);
   const notifySeqRef = useRef(0);
   const clipSeqRef = useRef(0);
@@ -317,6 +321,21 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
       }
       case 'screenshot': {
         if (typeof msg.data !== 'string') return;
+        if (msg.live === true) {
+          // Autonomous stream frame → the live tile (not the on-demand dialog).
+          if (typeof msg.total === 'number' && liveTotalRef.current !== msg.total) {
+            liveChunksRef.current = [];
+            liveTotalRef.current = msg.total;
+          }
+          liveChunksRef.current.push(text);
+          if (liveTotalRef.current !== null && liveChunksRef.current.length >= liveTotalRef.current) {
+            const joined = assembleScreenshot(...liveChunksRef.current);
+            liveChunksRef.current = [];
+            liveTotalRef.current = null;
+            if (joined.length > 0) setLiveFrame('data:image/jpeg;base64,' + joined);
+          }
+          return;
+        }
         if (typeof msg.total === 'number' && totalRef.current !== msg.total) {
           chunksRef.current = [];
           totalRef.current = msg.total;
@@ -428,6 +447,14 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
     chunksRef.current = [];
     totalRef.current = null;
     channelRef.current?.send(screenshotJson());
+  }
+
+  /** Start/stop the autonomous 1 fps screen stream (no session required). */
+  function toggleAutoCapture() {
+    const next = !autoCapturing;
+    setAutoCapturing(next);
+    if (!next) setLiveFrame(null);
+    channelRef.current?.send(autoFrameJson(next));
   }
 
   /** Panel-created session: POST, then the device joins over the channel. */
@@ -617,6 +644,19 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
                 </li>
               ))}
             </ul>
+          )}
+        </article>
+        <article className="tile">
+          <h3>Live экран</h3>
+          <button type="button" onClick={toggleAutoCapture}>
+            {autoCapturing ? 'Остановить' : 'Запустить'}
+          </button>
+          {autoCapturing && liveFrame === null ? (
+            <p className="placeholder">ожидание кадра…</p>
+          ) : liveFrame !== null ? (
+            <img src={liveFrame} alt="Live экран" style={{ width: '100%', background: '#000' }} />
+          ) : (
+            <p className="placeholder">автозахват выключен</p>
           )}
         </article>
         <article className="tile">
