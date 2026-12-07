@@ -49,6 +49,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import org.webrtc.DefaultVideoDecoderFactory
+import org.webrtc.DefaultVideoEncoderFactory
 import org.webrtc.EglBase
 import org.webrtc.PeerConnectionFactory
 import java.time.Duration
@@ -124,7 +126,16 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
                 .builder(getApplication<Application>())
                 .createInitializationOptions()
         )
-        PeerConnectionFactory.builder().createPeerConnectionFactory()
+        // Video needs an explicit encoder/decoder factory bound to the shared EGL
+        // context. The SDK's zero-arg createPeerConnectionFactory() passes null video
+        // factories to native (only audio gets built-in defaults), so a camera/screen
+        // offer carries a rejected video m-line -> no ICE candidates, no media.
+        val encoderFactory = DefaultVideoEncoderFactory(eglBase.eglBaseContext, true, true)
+        val decoderFactory = DefaultVideoDecoderFactory(eglBase.eglBaseContext)
+        PeerConnectionFactory.builder()
+            .setVideoEncoderFactory(encoderFactory)
+            .setVideoDecoderFactory(decoderFactory)
+            .createPeerConnectionFactory()
     }
     private val peerFactory: PeerConnectionFactory by peerFactoryLazy
 

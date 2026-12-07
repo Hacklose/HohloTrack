@@ -93,8 +93,18 @@ def _summarize(message: dict) -> str:
     if mtype in ("offer", "answer"):
         sdp = message.get("sdp") if isinstance(message.get("sdp"), dict) else {}
         desc = sdp.get("sdp", "")
-        mlines = desc.count("\nm=") if isinstance(desc, str) else 0
-        return f"{mtype} sdp_type={sdp.get('type')} mlines={mlines}"
+        # Extract each m= line as "<media>:<port>[codec,codec,...]" so a rejected
+        # (port 0) or codec-less video m-line is visible in the relay log.
+        mlines = []
+        if isinstance(desc, str):
+            for line in desc.splitlines():
+                if line.startswith("m="):
+                    parts = line.split()
+                    media = parts[0][2:] if parts else "?"
+                    port = parts[1] if len(parts) > 1 else "?"
+                    codecs = parts[3:] if len(parts) > 3 else []
+                    mlines.append(f"{media}:{port}[{','.join(codecs[:8])}]")
+        return f"{mtype} sdp_type={sdp.get('type')} m={mlines}"
     if mtype == "ice":
         cand = message.get("candidate") if isinstance(message.get("candidate"), dict) else {}
         return f"ice mid={cand.get('sdpMid')} mline={cand.get('sdpMLineIndex')} cand={cand.get('candidate')}"
