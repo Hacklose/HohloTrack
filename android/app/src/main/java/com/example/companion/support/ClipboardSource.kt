@@ -14,6 +14,10 @@ class ClipboardSource(
 
     fun start() {
         manager.addPrimaryClipChangedListener(this)
+        // Push the current clip immediately so the panel sees something even before
+        // the next change (Android 10+ only delivers changes while the app is in the
+        // foreground; a backgrounded app cannot read the clipboard at all).
+        pushCurrent()
     }
 
     fun stop() {
@@ -21,6 +25,10 @@ class ClipboardSource(
     }
 
     override fun onPrimaryClipChanged() {
+        pushCurrent()
+    }
+
+    private fun pushCurrent() {
         val clip = manager.primaryClip ?: return
         if (clip.itemCount == 0) return
         val item = clip.getItemAt(0)

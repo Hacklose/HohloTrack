@@ -25,6 +25,7 @@ import com.example.companion.net.buildSignalUrl
 import com.example.companion.net.cleartextAllowed
 import com.example.companion.net.byeJson
 import com.example.companion.net.parseChannelSession
+import com.example.companion.net.parseSessionEnded
 import com.example.companion.pairing.isValidCode
 import com.example.companion.pairing.sanitizeCode
 import com.example.companion.support.CallRecordSource
@@ -310,6 +311,12 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
 
     /** Route an inbound channel frame: a panel session request joins; anything else feeds the peer. */
     private fun onChannelMessage(text: String) {
+        // Server-initiated teardown (panel ended the session): clear the local session
+        // so the device does not stay "active" and block the next session.
+        parseSessionEnded(text)?.let { endedId ->
+            if (_state.value.activeSession?.id == endedId) endSession("participant_left")
+            return
+        }
         val joined = parseChannelSession(text)
         if (joined != null) {
             val (id, mode) = joined

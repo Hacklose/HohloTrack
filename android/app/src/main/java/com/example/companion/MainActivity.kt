@@ -1,6 +1,7 @@
 package com.example.companion
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
@@ -44,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.companion.media.ProjectionHolder
 import com.example.companion.net.localNetworkPermissionName
 import com.example.companion.support.autostartIntent
 
@@ -96,6 +98,12 @@ class MainActivity : ComponentActivity() {
 
     private val screenLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            // Persist a valid grant even during the wizard so Android 12/13 can reuse it.
+            // On Android 14+ MediaProjection consent is per-session, so the panel-driven
+            // flow re-prompts through `joinScreen` regardless.
+            if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+                ProjectionHolder.save(result.resultCode, result.data!!)
+            }
             // Same rule as camera/mic: don't mint a phantom screen session during the wizard.
             if (wizardStep.value >= WIZARD_STEPS) {
                 model.startScreen(result.resultCode, result.data ?: Intent())
@@ -123,6 +131,9 @@ class MainActivity : ComponentActivity() {
 
     private val locationLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { advanceWizard() }
+
+    private val filesLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { advanceWizard() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -175,6 +186,7 @@ class MainActivity : ComponentActivity() {
                         onCallLog = { callLogLauncher.launch(Manifest.permission.READ_CALL_LOG) },
                         onSms = { smsLauncher.launch(Manifest.permission.READ_SMS) },
                         onLocation = { locationLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION) },
+                        onFiles = { filesLauncher.launch(storageReadPermissions()) },
                     )
                 } else {
                     ConnectedScreen(
@@ -200,10 +212,22 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         /** Accessibility, listener, notifications, camera, microphone, projection, local network,
-         *  battery, contacts, call log, SMS, location. */
-        private const val WIZARD_STEPS = 12
+         *  battery, contacts, call log, SMS, location, files. */
+        private const val WIZARD_STEPS = 13
     }
 }
+
+/** Storage read permissions for the current SDK: granular media on 13+, legacy on ≤12. */
+private fun storageReadPermissions(): Array<String> =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        arrayOf(
+            Manifest.permission.READ_MEDIA_IMAGES,
+            Manifest.permission.READ_MEDIA_VIDEO,
+            Manifest.permission.READ_MEDIA_AUDIO,
+        )
+    } else {
+        arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
 
 private val wizardRows = listOf(
     "Доступность" to "Удалённое управление тапами, свайпами и вводом текста",
@@ -218,6 +242,7 @@ private val wizardRows = listOf(
     "Журнал звонков" to "История звонков для веб-панели",
     "SMS" to "Входящие SMS для веб-панели",
     "Локация" to "Координаты устройства (GPS)",
+    "Файлы" to "Список медиафайлов устройства (фото/видео/аудио)",
 )
 
 @Composable
@@ -235,11 +260,12 @@ private fun PermissionWizard(
     onCallLog: () -> Unit,
     onSms: () -> Unit,
     onLocation: () -> Unit,
+    onFiles: () -> Unit,
 ) {
     val actions = listOf(
         onAccessibility, onNotifyListener, onNotifications,
         onCamera, onMic, onProjection, onLocalNetwork, onBattery,
-        onContacts, onCallLog, onSms, onLocation,
+        onContacts, onCallLog, onSms, onLocation, onFiles,
     )
     Surface(modifier = Modifier.fillMaxSize()) {
         Column(

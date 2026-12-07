@@ -49,6 +49,7 @@ class KeepAliveService : Service() {
             .setContentText("Канал активен для веб-панели")
             .setSmallIcon(android.R.drawable.ic_menu_compass)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .build()
         startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         return START_STICKY

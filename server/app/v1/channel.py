@@ -13,8 +13,8 @@ router = APIRouter(prefix="/api/v1", tags=["v1-channel"])
 
 CHANNEL_TYPES = frozenset({
     "screenshot", "notify", "click", "longpress", "scroll", "swipe", "type",
-    "global", "session", "text", "clipboard", "location", "files", "sms",
-    "contacts", "calllog", "record", "recordDone", "history",
+    "global", "session", "sessionEnded", "text", "clipboard", "location", "files",
+    "sms", "contacts", "calllog", "record", "recordDone", "history",
 })
 
 

@@ -57,6 +57,7 @@ class SessionService : Service() {
             .setContentText(mode)
             .setSmallIcon(android.R.drawable.ic_menu_camera)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .build()
         startForeground(NOTIFICATION_ID, notification, serviceType(mode))
         return START_STICKY
@@ -71,7 +72,7 @@ class SessionService : Service() {
     private fun createChannel() {
         val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         manager.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "Session", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel(CHANNEL_ID, "Session", NotificationManager.IMPORTANCE_MIN)
         )
     }
 

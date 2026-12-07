@@ -34,3 +34,10 @@ fun parseChannelSession(text: String): Pair<String, String>? {
     return id to mode
 }
 
+/** Parse the server's `{"type":"sessionEnded"}` teardown push into the session id; null on junk. */
+fun parseSessionEnded(text: String): String? {
+    val json = runCatching { JSONObject(text) }.getOrNull() ?: return null
+    if (json.optString("type") != "sessionEnded") return null
+    return json.optString("id").ifEmpty { null }
+}
+

@@ -107,7 +107,7 @@ def activate(session_id: str, token: dict = Depends(auth.require_device)) -> Ses
 
 
 @router.post("/support-sessions/{session_id}/end", response_model=SessionResponse)
-def end_session(session_id: str, req: EndSessionRequest, token: dict = Depends(auth.require_token)) -> SessionResponse:
+async def end_session(session_id: str, req: EndSessionRequest, token: dict = Depends(auth.require_token)) -> SessionResponse:
     if req.reason not in sessions.END_REASONS:
         raise HTTPException(422, "Invalid end reason")
     session = storage.get_session(session_id)
@@ -127,4 +127,12 @@ def end_session(session_id: str, req: EndSessionRequest, token: dict = Depends(a
             raise HTTPException(404, "Session not found")
     else:
         storage.record_event(session_id, "end", {"reason": req.reason})
+        # Tell the device to tear down its peer now. This is defense-in-depth: the
+        # signaling relay already forwards a "bye"/socket-close, but if that is lost
+        # (or the panel ended via REST before the receiver closed) the device would
+        # otherwise stay "active" and block every new session until TTL expiry.
+        await channel.manager.push(
+            session["device_id"], "device",
+            {"type": "sessionEnded", "id": session_id, "reason": req.reason},
+        )
     return SessionResponse(**row)
