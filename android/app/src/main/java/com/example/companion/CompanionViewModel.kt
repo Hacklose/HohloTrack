@@ -500,6 +500,19 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
             if (epoch != sessionEpoch.get()) return@launch
             activated.failSessionStep("session_activate_failed") ?: return@launch
 
+            // Connect the signaling socket BEFORE starting the peer, so the first
+            // offer the peer emits is queued onto a live socket instead of being
+            // dropped while socket == null (the 1s reoffer loop recovers the drop,
+            // but connecting first removes the gap entirely).
+            signalingClient.connect(
+                buildSignalUrl(s.serverUrl, id),
+                token,
+                onMessage = { peerHandleSignal?.invoke(it) },
+                onClose = { _, _ -> if (_state.value.activeSession != null) endSession("connection_lost") },
+                onFailure = { if (_state.value.activeSession != null) endSession("connection_lost") },
+            )
+            if (epoch != sessionEpoch.get()) return@launch
+
             var startFailed = false
             val onError: (String) -> Unit = { message ->
                 startFailed = true
@@ -514,15 +527,6 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
                 return@launch
             }
             if (startFailed) return@launch
-            if (epoch != sessionEpoch.get()) return@launch
-
-            signalingClient.connect(
-                buildSignalUrl(s.serverUrl, id),
-                token,
-                onMessage = { peerHandleSignal?.invoke(it) },
-                onClose = { _, _ -> if (_state.value.activeSession != null) endSession("connection_lost") },
-                onFailure = { if (_state.value.activeSession != null) endSession("connection_lost") },
-            )
             if (epoch != sessionEpoch.get()) return@launch
 
             TextCaptureService.instance?.sessionActive = true

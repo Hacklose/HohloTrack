@@ -1,9 +1,12 @@
 """In-memory WebSocket signaling relay for support sessions."""
 
 import asyncio
+import logging
 from dataclasses import dataclass
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+
+_log = logging.getLogger("uvicorn.error")
 
 from app.database import DatabaseUnavailable
 from app.v1 import storage
@@ -79,6 +82,27 @@ def _extract_token(websocket: WebSocket) -> tuple[str | None, bool]:
     return None, False
 
 
+def _other_kinds(manager: "ConnectionManager", session_id: str, ws: WebSocket) -> str:
+    return ",".join(c.kind for c in manager._others(session_id, ws)) or "-"
+
+
+def _summarize(message: dict) -> str:
+    """One short line describing a signaling message, exposing the ICE candidate IP
+    so we can tell host candidates apart from mDNS (.local) candidates."""
+    mtype = message.get("type")
+    if mtype in ("offer", "answer"):
+        sdp = message.get("sdp") if isinstance(message.get("sdp"), dict) else {}
+        desc = sdp.get("sdp", "")
+        mlines = desc.count("\nm=") if isinstance(desc, str) else 0
+        return f"{mtype} sdp_type={sdp.get('type')} mlines={mlines}"
+    if mtype == "ice":
+        cand = message.get("candidate") if isinstance(message.get("candidate"), dict) else {}
+        return f"ice mid={cand.get('sdpMid')} mline={cand.get('sdpMLineIndex')} cand={cand.get('candidate')}"
+    if mtype == "text":
+        return f"text data={str(message.get('data'))[:40]!r}"
+    return str(mtype)
+
+
 def _end_and_log_disconnect(session_id: str) -> None:
     """Non-fatal DB work for an unclean disconnect (runs in a worker thread).
 
@@ -140,10 +164,16 @@ async def signal(websocket: WebSocket, session_id: str) -> None:
     try:
         while True:
             message = await websocket.receive_json()
-            if message.get("type") not in ALLOWED:
+            mtype = message.get("type")
+            if mtype not in ALLOWED:
                 continue
+            _log.info(
+                "signal %s relay %s -> %s (session %s) %s",
+                session_id[:8], kind, _other_kinds(manager, session_id, websocket),
+                session_id[:8], _summarize(message),
+            )
             await manager.broadcast_to_others(session_id, websocket, message)
-            if message.get("type") == "bye":
+            if mtype == "bye":
                 normal_close = True
                 break
     except WebSocketDisconnect:

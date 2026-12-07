@@ -116,10 +116,18 @@ async def _serve(
     try:
         while True:
             message = await websocket.receive_json()
-            if message.get("type") not in CHANNEL_TYPES:
+            mtype = message.get("type")
+            if mtype not in CHANNEL_TYPES:
                 continue
+            _log.info(
+                "channel relay %s -> %s (device %s) type=%s",
+                kind,
+                "web" if kind == "device" else "device",
+                device_id[:8],
+                mtype,
+            )
             await manager.relay(device_id, websocket, message)
-            if message.get("type") == "bye":
+            if mtype == "bye":
                 normal_close = True
                 break
     except WebSocketDisconnect:

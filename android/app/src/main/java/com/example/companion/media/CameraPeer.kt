@@ -103,7 +103,7 @@ class CameraPeer(
             source = src
             track = trk
 
-            val peer = factory.createPeerConnection(PeerConnection.RTCConfiguration(emptyList()), observer)
+            val peer = factory.createPeerConnection(peerConnectionConfig(), observer)
                 ?: throw IllegalStateException("createPeerConnection returned null")
             pc = peer
             peer.addTrack(trk, listOf(STREAM_ID))

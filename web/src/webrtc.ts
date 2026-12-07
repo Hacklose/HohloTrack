@@ -31,7 +31,7 @@ export class Receiver {
 
     ws.onopen = () => {
       if (this.closed) return;
-      const pc = new RTCPeerConnection({ iceServers: [] });
+      const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
       this.pc = pc;
       pc.ontrack = (ev) => {
         if (this.closed) return;
