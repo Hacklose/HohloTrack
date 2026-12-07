@@ -496,6 +496,10 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         val epoch = sessionEpoch.incrementAndGet()
         _state.value = _state.value.copy(activeSession = ActiveSession(sessionId, mode, "starting"))
 
+        // Surface a fresh coordinate the moment a session starts (in addition to the
+        // LocationSource 15s cadence), so the panel's location tile is immediately current.
+        locationSource?.pushNow()
+
         // Only media modes need a typed foreground service. "control" (text capture)
         // rides the AccessibilityService, and starting SessionService with its 0 (NONE)
         // type would throw InvalidForegroundServiceTypeException on Android 14+.

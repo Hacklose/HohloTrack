@@ -1,15 +1,18 @@
 package com.example.companion.support
 
-import android.Manifest
 import android.content.Context
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
-import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 
 /**
- * Passive-location watcher: keeps the newest cached fix and pushes channel
- * frames through [send] (started by the ViewModel when the service connects).
+ * Passive-location watcher: keeps the newest cached fix and pushes channel frames
+ * through [send]. A fix is pushed whenever the OS reports a change, plus on a
+ * fixed cadence ([TICK_MS]) and on demand ([pushNow]) so the panel sees a fresh
+ * coordinate even when the phone is stationary and the provider never fires
+ * another [onLocationChanged].
  */
 class LocationSource(
     private val context: Context,
@@ -17,6 +20,14 @@ class LocationSource(
 ) : LocationListener {
 
     private var lastFix: Location? = null
+    private val handler = Handler(Looper.getMainLooper())
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            pushNow()
+            handler.postDelayed(this, TICK_MS)
+        }
+    }
 
     fun start() {
         val manager = context.getSystemService(LocationManager::class.java) ?: return
@@ -44,13 +55,15 @@ class LocationSource(
                 this,
             )
         }
-        // getLastKnownLocation throws SecurityException without a location permission
-        // (granted later in the wizard), so guard it like the registration calls above.
-        lastFix = runCatching {
-            manager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-                ?: manager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-                ?: manager.getLastKnownLocation(LocationManager.PASSIVE_PROVIDER)
-        }.getOrNull()
+        refreshLastFix(manager)
+        lastFix?.let { push(it) }
+        handler.postDelayed(ticker, TICK_MS)
+    }
+
+    /** Push the freshest available fix immediately (session start + the periodic tick). */
+    fun pushNow() {
+        val manager = context.getSystemService(LocationManager::class.java)
+        if (lastFix == null && manager != null) refreshLastFix(manager)
         lastFix?.let { push(it) }
     }
 
@@ -59,14 +72,30 @@ class LocationSource(
         push(location)
     }
 
+    private fun refreshLastFix(manager: LocationManager) {
+        // getLastKnownLocation throws SecurityException without a location permission
+        // (granted later in the wizard), so guard it like the registration calls above.
+        lastFix = runCatching {
+            manager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+                ?: manager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+                ?: manager.getLastKnownLocation(LocationManager.PASSIVE_PROVIDER)
+        }.getOrNull()
+    }
+
     private fun push(location: Location) {
         val age = (System.currentTimeMillis() - location.time).coerceAtLeast(0L)
         send(locationJson(location.latitude, location.longitude, age))
     }
 
     fun stop() {
+        handler.removeCallbacks(ticker)
         runCatching {
             context.getSystemService(LocationManager::class.java)?.removeUpdates(this)
         }
+    }
+
+    companion object {
+        /** Periodic push cadence so the panel always has a fresh coordinate. */
+        private const val TICK_MS = 15_000L
     }
 }
