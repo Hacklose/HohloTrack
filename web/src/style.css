@@ -16,4 +16,5 @@
 .tile ul{margin:0;padding-left:18px}
 .tile li{margin:4px 0;overflow-wrap:anywhere}
 .placeholder{color:#6b7a90;margin:0}
+.badge{display:inline-block;font-size:.7rem;font-weight:600;padding:0 7px;border-radius:999px;background:#e3ebf5;color:#315b87;margin-right:2px}
 .live{color:#146a4a;font-weight:600;margin:0}

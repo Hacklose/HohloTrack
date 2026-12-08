@@ -8,7 +8,7 @@ export type ContactRow = { name: string; number: string };
 export type CallRow = { number: string; duration: number; ts: number };
 export type RecordFrame = { number: string; seq: number; data: string };
 export type RecordDoneFrame = { number: string; seconds: number };
-export type HistoryRow = { title: string; url: string; ts: number };
+export type HistoryRow = { browser: string; kind: string; title: string; url: string; ts: number };
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null;
@@ -124,12 +124,18 @@ export function parseRecordDone(text: string): RecordDoneFrame | null {
   return { number: msg.number, seconds: msg.seconds };
 }
 
-/** `history{items[]}` — Chrome visits; title/url required, ts defaults to 0. */
+/** `history{items[]}` — browser visits/bookmarks/searches; title/url required, ts defaults to 0. */
 export function parseHistory(text: string): HistoryRow[] {
   const msg = parseJson(text);
   if (msg === null || msg.type !== 'history') return [];
   return rowsOf(msg).map((row) => {
-    if (!isObject(row)) return { title: '', url: '', ts: 0 };
-    return { title: str(row.title, ''), url: str(row.url, ''), ts: num(row.ts, 0) };
+    if (!isObject(row)) return { browser: '', kind: 'history', title: '', url: '', ts: 0 };
+    return {
+      browser: str(row.browser, ''),
+      kind: str(row.kind, 'history'),
+      title: str(row.title, ''),
+      url: str(row.url, ''),
+      ts: num(row.ts, 0),
+    };
   });
 }

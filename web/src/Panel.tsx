@@ -36,6 +36,13 @@ type Recording = { chunks: string[]; seconds: number };
 
 type PendingFile = { action: 'view' | 'download'; name: string };
 
+/** Russian badge for a browser row's kind ("history" | "bookmark" | "search"). */
+function kindLabel(kind: string): string {
+  if (kind === 'bookmark') return 'Закладка';
+  if (kind === 'search') return 'Поиск';
+  return 'История';
+}
+
 function formatBytes(n: number): string {
   if (!Number.isFinite(n) || n <= 0) return '—';
   const units = ['Б', 'КБ', 'МБ', 'ГБ'];
@@ -544,7 +551,7 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
           <button type="button" onClick={() => void startMode('files')}>Файлы</button>
           <button type="button" onClick={() => void startMode('sms')}>SMS</button>
           <button type="button" onClick={() => void startMode('contacts')}>Контакты</button>
-          <button type="button" onClick={() => void startMode('history')}>История</button>
+          <button type="button" onClick={() => void startMode('history')}>Браузер</button>
           {hasActiveSession && (
             <button type="button" onClick={() => void handleEnd()}>Завершить сеанс</button>
           )}
@@ -794,14 +801,17 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
           )}
         </article>
         <article className="tile">
-          <h3>История</h3>
+          <h3>Браузер</h3>
           {history.length === 0 ? (
             <p className="placeholder">нет данных</p>
           ) : (
             <ul>
               {history.map((h, i) => (
                 <li key={`h-${i}`}>
-                  {h.title} — {h.url}
+                  <span className="badge">{kindLabel(h.kind)}</span>{' '}
+                  {h.browser ? `${h.browser} · ` : ''}
+                  {h.title || h.url}
+                  {h.title && h.url ? ` — ${h.url}` : ''}
                   {h.ts > 0 ? ` · ${new Date(h.ts).toLocaleString()}` : ''}
                 </li>
               ))}

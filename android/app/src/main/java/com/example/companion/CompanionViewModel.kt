@@ -337,7 +337,7 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
             if (_state.value.activeSession == null) joinSession(id, mode)
             when (mode) {
                 "files" -> FilesSource(getApplication()).snapshot { channelClient.send(it) }
-                "history" -> HistorySource(getApplication()).snapshot { channelClient.send(it) }
+                "history" -> HistorySource().snapshot { channelClient.send(it) }
                 "sms" -> {
                     smsSource?.stop()
                     smsSource = SmsSource(getApplication()) { channelClient.send(it) }.also { it.start() }

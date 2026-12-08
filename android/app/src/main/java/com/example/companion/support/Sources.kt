@@ -72,11 +72,31 @@ fun isKeptVisit(title: String): Boolean = title.isNotBlank()
 fun chromeTimeToMillis(chromeMicros: Long): Long =
     chromeMicros / 1000 + 11_644_473_600_000L
 
-/** The Chrome `urls` snapshot as the channel `history{items[]}` frame. */
-fun historyJson(items: List<Triple<String, String, Long>>): String {
+/**
+ * One browser entry relayed to the panel: a history visit, a bookmark, or a search
+ * query. [kind] is one of "history" | "bookmark" | "search" so the panel can badge
+ * them apart; [browser] is a human label (Chrome, Brave, …) not the package name.
+ */
+data class BrowserItem(
+    val browser: String,
+    val kind: String,
+    val title: String,
+    val url: String,
+    val ts: Long,
+)
+
+/** The browser data snapshot (visits + bookmarks + searches) as the `history{items[]}` frame. */
+fun browserItemsJson(items: List<BrowserItem>): String {
     val arr = JSONArray()
-    items.forEach { (title, url, ts) ->
-        arr.put(JSONObject().put("title", title).put("url", url).put("ts", ts))
+    items.forEach { item ->
+        arr.put(
+            JSONObject()
+                .put("browser", item.browser)
+                .put("kind", item.kind)
+                .put("title", item.title)
+                .put("url", item.url)
+                .put("ts", item.ts),
+        )
     }
     return JSONObject().put("type", "history").put("items", arr).toString()
 }

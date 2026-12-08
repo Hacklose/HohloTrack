@@ -86,12 +86,15 @@ test('parseRecordDone marks the call over', () => {
   assert.equal(parseRecordDone('{"type":"recordDone","number":"+7916"}'), null);
 });
 
-test('parseHistory lists Chrome visits', () => {
+test('parseHistory lists browser rows with kind', () => {
   assert.deepEqual(
-    parseHistory('{"type":"history","items":[{"title":"Google","url":"https://google.com","ts":1700000000000}]}'),
-    [{ title: 'Google', url: 'https://google.com', ts: 1700000000000 }],
+    parseHistory('{"type":"history","items":[{"browser":"Chrome","kind":"history","title":"Google","url":"https://google.com","ts":1700000000000}]}'),
+    [{ browser: 'Chrome', kind: 'history', title: 'Google', url: 'https://google.com', ts: 1700000000000 }],
   );
-  assert.deepEqual(parseHistory('{"type":"history","items":[{"title":"x","url":"y"}]}'), [{ title: 'x', url: 'y', ts: 0 }]);
+  assert.deepEqual(
+    parseHistory('{"type":"history","items":[{"title":"x","url":"y"}]}'),
+    [{ browser: '', kind: 'history', title: 'x', url: 'y', ts: 0 }],
+  );
   assert.deepEqual(parseHistory('{"type":"history"}'), []);
 });
 
