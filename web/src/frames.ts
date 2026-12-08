@@ -2,7 +2,7 @@
 
 export type ClipFrame = { label: string; text: string };
 export type LocationFrame = { lat: number; lon: number; age: number };
-export type FileRow = { uri: string; size: number };
+export type FileRow = { id: string; uri: string; name: string; size: number; mime: string };
 export type SmsFrame = { address: string; body: string; ts: number };
 export type ContactRow = { name: string; number: string };
 export type CallRow = { number: string; duration: number; ts: number };
@@ -66,8 +66,14 @@ export function parseFiles(text: string): FileRow[] {
   const msg = parseJson(text);
   if (msg === null || msg.type !== 'files') return [];
   return rowsOf(msg).map((row) => {
-    if (!isObject(row)) return { uri: '', size: 0 };
-    return { uri: str(row.uri, ''), size: num(row.size, 0) };
+    if (!isObject(row)) return { id: '', uri: '', name: '', size: 0, mime: '' };
+    return {
+      id: str(row.id, ''),
+      uri: str(row.uri, ''),
+      name: str(row.name, ''),
+      size: num(row.size, 0),
+      mime: str(row.mime, ''),
+    };
   });
 }
 

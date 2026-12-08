@@ -12,6 +12,7 @@ from app.database import DatabaseUnavailable, check_database
 from app.v1 import sessions, storage
 from app.v1.channel import router as v1_channel_router
 from app.v1.diagnostics import router as v1_diagnostics_router
+from app.v1.files import router as v1_files_router
 from app.v1.routes import router as v1_router
 from app.v1.session_routes import router as v1_session_router
 from app.v1.signaling import router as v1_signaling_router
@@ -57,6 +58,7 @@ app.include_router(v1_channel_router)
 app.include_router(v1_session_router)
 app.include_router(v1_signaling_router)
 app.include_router(v1_diagnostics_router)
+app.include_router(v1_files_router)
 
 
 @app.exception_handler(DatabaseUnavailable)

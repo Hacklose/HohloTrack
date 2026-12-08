@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { channelUrl, createSession, diagnostics, endSession, signalUrl, type DeviceDiagnostic, type Diagnostics } from './api';
+import { channelUrl, createSession, diagnostics, downloadFile, endSession, signalUrl, type DeviceDiagnostic, type Diagnostics } from './api';
 import { Channel } from './channel';
-import { assembleScreenshot, autoFrameJson, clickJson, globalJson, mapVideoTap, screenshotJson, scrollDir, scrollJson, sessionJoinJson, typeJson } from './control';
+import { assembleScreenshot, autoFrameJson, clickJson, fileGetJson, globalJson, mapVideoTap, screenshotJson, scrollDir, scrollJson, sessionJoinJson, typeJson } from './control';
 import { journalEntries, normalizeDevice, pushCapped } from './telemetry';
 import {
   parseCallLog,
@@ -33,6 +33,20 @@ type ClipEntry = { id: number; label: string; text: string };
 type LocEntry = { id: number; lat: number; lon: number; age: number };
 type SmsEntry = { id: number; address: string; body: string; time: string };
 type Recording = { chunks: string[]; seconds: number };
+
+type PendingFile = { action: 'view' | 'download'; name: string };
+
+function formatBytes(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) return '—';
+  const units = ['Б', 'КБ', 'МБ', 'ГБ'];
+  let v = n;
+  let u = 0;
+  while (v >= 1024 && u < units.length - 1) {
+    v /= 1024;
+    u += 1;
+  }
+  return `${v.toFixed(v >= 100 ? 0 : 1)} ${units[u]}`;
+}
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null;
@@ -197,6 +211,8 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
   const [clipLog, setClipLog] = useState<ClipEntry[]>([]);
   const [locLog, setLocLog] = useState<LocEntry[]>([]);
   const [files, setFiles] = useState<FileRow[]>([]);
+  const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [imagePreviewName, setImagePreviewName] = useState('');
   const [smsLog, setSmsLog] = useState<SmsEntry[]>([]);
   const [contacts, setContacts] = useState<ContactRow[]>([]);
   const [calls, setCalls] = useState<CallRow[]>([]);
@@ -208,6 +224,7 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
   const totalRef = useRef<number | null>(null);
   const liveChunksRef = useRef<string[]>([]);
   const liveTotalRef = useRef<number | null>(null);
+  const pendingFilesRef = useRef(new Map<string, PendingFile>());
   const textSeqRef = useRef(0);
   const notifySeqRef = useRef(0);
   const clipSeqRef = useRef(0);
@@ -419,8 +436,34 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
         setHistory(parseHistory(text));
         return;
       }
+      case 'fileReady': {
+        const mediaId = typeof msg.id === 'string' ? msg.id : '';
+        const fileId = typeof msg.fileId === 'string' ? msg.fileId : '';
+        const name = typeof msg.name === 'string' ? msg.name : 'file';
+        if (fileId === '') return;
+        const pending = pendingFilesRef.current.get(mediaId);
+        if (pending) pendingFilesRef.current.delete(mediaId);
+        void (async () => {
+          const blob = await downloadFile(baseUrl, token, fileId);
+          if (blob === null) return;
+          const url = URL.createObjectURL(blob);
+          if (pending?.action === 'view') {
+            setImagePreview(url);
+            setImagePreviewName(name);
+          } else {
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = name;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+          }
+        })();
+        return;
+      }
     }
-  }, []);
+  }, [baseUrl, token]);
 
   /** Open (and keep) the persistent pairing channel for this panel. */
   useEffect(() => {
@@ -455,6 +498,18 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
     setAutoCapturing(next);
     if (!next) setLiveFrame(null);
     channelRef.current?.send(autoFrameJson(next));
+  }
+
+  /** Ask the device to upload a file; on `fileReady` it is previewed or saved. */
+  function requestFile(f: FileRow, action: 'view' | 'download') {
+    if (f.id === '') return;
+    pendingFilesRef.current.set(f.id, { action, name: f.name || f.uri || 'file' });
+    channelRef.current?.send(fileGetJson(f.id));
+  }
+
+  function closeImagePreview() {
+    if (imagePreview !== null) URL.revokeObjectURL(imagePreview);
+    setImagePreview(null);
   }
 
   /** Panel-created session: POST, then the device joins over the channel. */
@@ -664,10 +719,15 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
           {files.length === 0 ? (
             <p className="placeholder">нет данных</p>
           ) : (
-            <ul>
+            <ul className="file-list">
               {files.map((f, i) => (
                 <li key={`f-${i}`}>
-                  {f.uri} · {f.size} Б
+                  <span className="file-name" title={f.uri}>{f.name || f.uri || '(без имени)'}</span>
+                  <span className="file-size">{formatBytes(f.size)}</span>
+                  {f.mime.startsWith('image/') && (
+                    <button type="button" onClick={() => requestFile(f, 'view')}>Показать</button>
+                  )}
+                  <button type="button" onClick={() => requestFile(f, 'download')}>Скачать</button>
                 </li>
               ))}
             </ul>
@@ -811,6 +871,30 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
           <img
             src={shot}
             alt="Скриншот устройства"
+            style={{ maxWidth: '90vw', maxHeight: '80vh', background: '#000' }}
+          />
+        </div>
+      )}
+
+      {imagePreview !== null && (
+        <div
+          role="dialog"
+          aria-label="Просмотр файла"
+          onClick={closeImagePreview}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.6)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 10,
+            cursor: 'zoom-out',
+          }}
+        >
+          <img
+            src={imagePreview}
+            alt={imagePreviewName}
             style={{ maxWidth: '90vw', maxHeight: '80vh', background: '#000' }}
           />
         </div>

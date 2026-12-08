@@ -23,6 +23,7 @@ class FilesSource(private val context: Context) {
                     MediaStore.MediaColumns.RELATIVE_PATH,
                     MediaStore.MediaColumns.DISPLAY_NAME,
                     MediaStore.MediaColumns.SIZE,
+                    MediaStore.MediaColumns.MIME_TYPE,
                 ),
                 null,
                 null,
@@ -34,6 +35,7 @@ class FilesSource(private val context: Context) {
                 val rel = it.getColumnIndexOrThrow(MediaStore.MediaColumns.RELATIVE_PATH)
                 val name = it.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
                 val size = it.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
+                val mime = it.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)
                 while (it.moveToNext() && items.length() < 50) {
                     val dataPath = it.getString(data).orEmpty()
                     val relPath = it.getString(rel).orEmpty()
@@ -45,7 +47,14 @@ class FilesSource(private val context: Context) {
                         displayName.isNotEmpty() -> "/storage/emulated/0/$relPath$displayName"
                         else -> "content://media/external/file/${it.getLong(id)}"
                     }
-                    items.put(JSONObject().put("uri", uri).put("size", it.getLong(size)))
+                    items.put(
+                        JSONObject()
+                            .put("id", it.getLong(id).toString())
+                            .put("uri", uri)
+                            .put("name", displayName)
+                            .put("size", it.getLong(size))
+                            .put("mime", it.getString(mime).orEmpty()),
+                    )
                 }
             }
         }

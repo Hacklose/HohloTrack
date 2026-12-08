@@ -24,13 +24,16 @@ test('parseLocation reads coordinates with age', () => {
 
 test('parseFiles lists file rows', () => {
   assert.deepEqual(
-    parseFiles('{"type":"files","items":[{"uri":"/sdcard/a.txt","size":12},{"uri":"/sdcard/b.mp4","size":0}]}'),
-    [{ uri: '/sdcard/a.txt', size: 12 }, { uri: '/sdcard/b.mp4', size: 0 }],
+    parseFiles('{"type":"files","items":[{"id":"7","uri":"/sdcard/a.txt","name":"a.txt","size":12,"mime":"text/plain"},{"id":"9","uri":"/sdcard/b.mp4","name":"b.mp4","size":0,"mime":"video/mp4"}]}'),
+    [
+      { id: '7', uri: '/sdcard/a.txt', name: 'a.txt', size: 12, mime: 'text/plain' },
+      { id: '9', uri: '/sdcard/b.mp4', name: 'b.mp4', size: 0, mime: 'video/mp4' },
+    ],
   );
   assert.deepEqual(parseFiles('{"type":"files","items":[]}'), []);
   assert.deepEqual(
     parseFiles('{"type":"files","items":[{"uri":"x","size":"junk"}]}'),
-    [{ uri: 'x', size: 0 }],
+    [{ id: '', uri: 'x', name: '', size: 0, mime: '' }],
   );
   assert.deepEqual(parseFiles('{"type":"files"}'), []);
   assert.deepEqual(parseFiles('{"type":"files","items":"junk"}'), []);

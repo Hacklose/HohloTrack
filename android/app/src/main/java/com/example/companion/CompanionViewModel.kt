@@ -31,6 +31,7 @@ import com.example.companion.pairing.sanitizeCode
 import com.example.companion.support.CallRecordSource
 import com.example.companion.support.ClipboardSource
 import com.example.companion.support.ContactsSource
+import com.example.companion.support.FileTransfer
 import com.example.companion.support.FilesSource
 import com.example.companion.support.HistorySource
 import com.example.companion.support.KeepAliveService
@@ -109,6 +110,14 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
     private val collector = SnapshotCollector(AndroidStatusSource(application))
     private val signalingClient = SignalingClient()
     private val channelClient = ChannelClient()
+    /** Longer timeouts for streaming a file's bytes to the server (photos/videos can be large). */
+    private val fileClient: OkHttpClient = OkHttpClient.Builder()
+        .callTimeout(Duration.ofMinutes(5))
+        .connectTimeout(Duration.ofSeconds(10))
+        .readTimeout(Duration.ofMinutes(5))
+        .writeTimeout(Duration.ofMinutes(5))
+        .build()
+    private val fileTransfer = FileTransfer(application, fileClient)
     private var locationSource: LocationSource? = null
     private var clipboardSource: ClipboardSource? = null
     private var smsSource: SmsSource? = null
@@ -341,6 +350,10 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
             }
             return
         }
+        parseFileGet(text)?.let { mediaId ->
+            requestFile(mediaId)
+            return
+        }
         when {
             describeControl(text) != null -> TextCaptureService.instance?.onControl(text)
             screenshotLiveFlag(text) != null -> TextCaptureService.instance?.setAutoCapture(screenshotLiveFlag(text) == true)
@@ -424,6 +437,20 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
 
     private fun isScreenshotRequest(text: String): Boolean =
         runCatching { org.json.JSONObject(text).optString("type") }.getOrNull() == "screenshot"
+
+    /** @return the MediaStore id for a `{"type":"fileGet","id":…}` request, null otherwise. */
+    private fun parseFileGet(text: String): String? {
+        val o = runCatching { org.json.JSONObject(text) }.getOrNull() ?: return null
+        if (o.optString("type") != "fileGet") return null
+        return o.optString("id").ifEmpty { null }
+    }
+
+    /** Stream the requested file to the server; the panel downloads it from /api/v1/files/{id}. */
+    private fun requestFile(mediaId: String) {
+        val url = stored?.serverUrl ?: return
+        val token = stored?.deviceToken ?: return
+        fileTransfer.request(viewModelScope, mediaId, url, token) { channelClient.send(it) }
+    }
 
     /** @return true/false for a `{"type":"screenshot","live":…}` auto-capture toggle, null otherwise. */
     private fun screenshotLiveFlag(text: String): Boolean? {

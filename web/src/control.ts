@@ -33,6 +33,11 @@ export function autoFrameJson(enabled: boolean): string {
   return JSON.stringify({ type: 'screenshot', live: enabled });
 }
 
+/** `{"type":"fileGet","id"}` — ask the device to upload a MediaStore file for download. */
+export function fileGetJson(id: string): string {
+  return JSON.stringify({ type: 'fileGet', id });
+}
+
 /** `{"type":"session","id","mode"}` — join the session the panel just created. */
 export function sessionJoinJson(id: string, mode: string): string {
   return JSON.stringify({ type: 'session', id, mode });

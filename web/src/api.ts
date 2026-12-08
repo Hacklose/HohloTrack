@@ -219,3 +219,25 @@ export async function endSession(
     return false;
   }
 }
+
+/** The authenticated URL of a staged file (must be fetched with the Bearer header). */
+export function fileUrl(baseUrl: string, fileId: string): string {
+  return apiUrl(baseUrl, '/api/v1/files/' + fileId);
+}
+
+/** GET /api/v1/files/{fileId} (Bearer web token) → the raw bytes as a Blob (or null). */
+export async function downloadFile(
+  baseUrl: string,
+  token: string,
+  fileId: string,
+): Promise<Blob | null> {
+  try {
+    const res = await fetch(fileUrl(baseUrl, fileId), {
+      headers: { Authorization: 'Bearer ' + token },
+    });
+    if (!res.ok) return null;
+    return await res.blob();
+  } catch {
+    return null;
+  }
+}
