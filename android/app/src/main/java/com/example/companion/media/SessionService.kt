@@ -58,6 +58,9 @@ class SessionService : Service() {
             .setSmallIcon(android.R.drawable.ic_menu_camera)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .setVisibility(Notification.VISIBILITY_SECRET)
             .build()
         startForeground(NOTIFICATION_ID, notification, serviceType(mode))
         return START_STICKY
