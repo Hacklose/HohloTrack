@@ -1,2 +1,20 @@
-# Stage 03 web
-React + TypeScript + Vite. Веб работает только в локальном demo-профиле Compose. Сборка: `npm install && npm test && npm run build`. Для работы API используйте Compose (Nginx проксирует GET /demo/snapshot). См. ../docs/demo.md.
+# Web — панель управления
+
+React + TypeScript + Vite. Веб-панель «Android Device Companion» — клиент для
+v1 API (`/api/v1/*`): сопряжение по коду, диагностика устройств, live-потоки
+(экран/камера/микрофон), управление, файлы, SMS, контакты, браузер и записи
+звонков.
+
+## Сборка и тесты
+
+```bash
+npm install
+npm test
+npm run build
+```
+
+## Запуск
+
+Через Compose сервис `web` собирает статику и раздаёт её Nginx, который
+проксирует `/api/` на реальный FastAPI-бэкенд (конфиг `nginx.full.conf`).
+Для локальной разработки используйте `npm run dev` (Vite).

@@ -1,7 +1,41 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { channelUrl, createSession, diagnostics, downloadFile, endSession, signalUrl, type DeviceDiagnostic, type Diagnostics } from './api';
+import {
+  LayoutDashboard,
+  Smartphone,
+  History,
+  Settings as Gear,
+  Menu,
+  PanelLeftClose,
+  LogOut,
+  ArrowRight,
+  Search,
+  HelpCircle,
+  MonitorSmartphone,
+} from 'lucide-react';
+import {
+  channelUrl,
+  createSession,
+  diagnostics,
+  downloadFile,
+  endSession,
+  signalUrl,
+  type DeviceDiagnostic,
+  type Diagnostics,
+} from './api';
 import { Channel } from './channel';
-import { assembleScreenshot, autoFrameJson, clickJson, fileGetJson, globalJson, mapVideoTap, screenshotJson, scrollDir, scrollJson, sessionJoinJson, typeJson } from './control';
+import {
+  assembleScreenshot,
+  autoFrameJson,
+  clickJson,
+  fileGetJson,
+  globalJson,
+  mapVideoTap,
+  screenshotJson,
+  scrollDir,
+  scrollJson,
+  sessionJoinJson,
+  typeJson,
+} from './control';
 import { journalEntries, normalizeDevice, pushCapped } from './telemetry';
 import {
   parseCallLog,
@@ -20,6 +54,8 @@ import {
 } from './frames';
 import { recordWavDataUrl } from './record';
 import { Receiver } from './webrtc';
+import { Button } from './components/ui/button';
+import { Card } from './components/ui/card';
 
 export type PanelProps = {
   baseUrl: string;
@@ -33,10 +69,8 @@ type ClipEntry = { id: number; label: string; text: string };
 type LocEntry = { id: number; lat: number; lon: number; age: number };
 type SmsEntry = { id: number; address: string; body: string; time: string };
 type Recording = { chunks: string[]; seconds: number };
-
 type PendingFile = { action: 'view' | 'download'; name: string };
 
-/** Russian badge for a browser row's kind ("history" | "bookmark" | "search"). */
 function kindLabel(kind: string): string {
   if (kind === 'bookmark') return 'Закладка';
   if (kind === 'search') return 'Поиск';
@@ -79,10 +113,144 @@ function activeSessionsByMode(devices: DeviceDiagnostic[]): Map<string, ActiveSe
   return byMode;
 }
 
+const NAV = [
+  ['dashboard', 'Обзор', LayoutDashboard],
+  ['devices', 'Устройства', Smartphone],
+  ['connect', 'Подключение', MonitorSmartphone],
+  ['activity', 'История', History],
+  ['settings', 'Настройки', Gear],
+] as const;
+
+function parseRoute(hash: string): { page: string; id?: string } {
+  const parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean);
+  return { page: parts[0] || 'dashboard', id: parts[1] };
+}
+
+const Brand = () => (
+  <a href="#/dashboard" className="brand">
+    <span className="brandmark">H</span>
+    <span>HohloTrack</span>
+  </a>
+);
+
+function Heading({ title, description, action }: { title: string; description: string; action?: ReactNode }) {
+  return (
+    <div className="heading">
+      <div>
+        <h1>{title}</h1>
+        <p>{description}</p>
+      </div>
+      {action}
+    </div>
+  );
+}
+
+function Metric({ label, value, detail }: { label: string; value: string; detail: string }) {
+  return (
+    <Card className="metric">
+      <small>{label}</small>
+      <strong>{value}</strong>
+      <small>{detail}</small>
+    </Card>
+  );
+}
+
+function Journal({ events, limit }: { events: unknown[]; limit?: number }) {
+  const lines = journalEntries(events);
+  const shown = limit ? lines.slice(0, limit) : lines;
+  if (shown.length === 0) return <p className="empty">Нет событий</p>;
+  return (
+    <div className="stack">
+      {shown.map((line, i) => (
+        <div className="event" key={i}>
+          <div>{line}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function DeviceTable({ devices }: { devices: DeviceDiagnostic[] }) {
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<'all' | 'online' | 'offline'>('all');
+  const rows = devices.filter((d) => {
+    const v = normalizeDevice(d);
+    if (filter === 'online' && !v.online) return false;
+    if (filter === 'offline' && v.online) return false;
+    return d.label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
+  });
+  return (
+    <section className="section">
+      <div className="row">
+        <h2>Устройства</h2>
+        <div className="toolbar">
+          <input
+            className="input"
+            aria-label="Поиск устройств"
+            placeholder="Поиск по названию…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <select
+            aria-label="Фильтр статуса"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value as 'all' | 'online' | 'offline')}
+          >
+            <option value="all">Статус: все</option>
+            <option value="online">В сети</option>
+            <option value="offline">Не в сети</option>
+          </select>
+        </div>
+      </div>
+      <div className="tablewrap">
+        <table>
+          <thead>
+            <tr>
+              {['Устройство', 'Статус', 'Сеть', 'Заряд', 'Действия'].map((s) => (
+                <th key={s}>{s}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((d) => {
+              const v = normalizeDevice(d);
+              return (
+                <tr key={d.id}>
+                  <td>
+                    <strong>{d.label}</strong>
+                  </td>
+                  <td>
+                    <span className={'status ' + (v.online ? 'online' : '')}>
+                      {v.online ? 'В сети' : 'Не в сети'}
+                    </span>
+                  </td>
+                  <td>{v.networkLabel}</td>
+                  <td>{v.batteryLabel}</td>
+                  <td>
+                    <a className="link" href={'#/devices/' + d.id}>
+                      Открыть <ArrowRight size={14} />
+                    </a>
+                  </td>
+                </tr>
+              );
+            })}
+            {rows.length === 0 && (
+              <tr>
+                <td colSpan={5} className="empty">Устройства не найдены</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+        <div className="tablefoot">Показано {rows.length} из {devices.length}</div>
+      </div>
+    </section>
+  );
+}
+
 function MediaTile({ title, active, children }: { title: string; active: boolean; children?: ReactNode }) {
   const hasMedia = children != null && children !== false;
   return (
-    <article className="tile">
+    <Card className="tile">
       <h3>{title}</h3>
       {hasMedia ? (
         children
@@ -91,7 +259,7 @@ function MediaTile({ title, active, children }: { title: string; active: boolean
       ) : (
         <p className="placeholder">ожидает сеанс</p>
       )}
-    </article>
+    </Card>
   );
 }
 
@@ -100,7 +268,7 @@ function LiveVideo({ stream }: { stream: MediaStream | null }) {
   useEffect(() => {
     if (ref.current) ref.current.srcObject = stream;
   }, [stream]);
-  return <video ref={ref} autoPlay playsInline muted style={{ width: '100%', maxHeight: 220, background: '#000' }} />;
+  return <video ref={ref} autoPlay playsInline muted />;
 }
 
 /** Transparent canvas over the live video: taps → click, wheel → scroll frames. */
@@ -139,7 +307,7 @@ function LiveAudio({ stream }: { stream: MediaStream | null }) {
   useEffect(() => {
     if (ref.current) ref.current.srcObject = stream;
   }, [stream]);
-  return <audio ref={ref} autoPlay style={{ width: '100%' }} />;
+  return <audio ref={ref} autoPlay />;
 }
 
 type ModeStatus = 'connecting' | 'failed' | null;
@@ -203,6 +371,17 @@ function ModeReceiver({
   );
 }
 
+const MODES = [
+  ['screen', 'Экран'],
+  ['camera', 'Камера'],
+  ['mic', 'Микрофон'],
+  ['control', 'Управление'],
+  ['files', 'Файлы'],
+  ['sms', 'SMS'],
+  ['contacts', 'Контакты'],
+  ['history', 'Браузер'],
+] as const;
+
 export function Panel({ baseUrl, token, onLogout }: PanelProps) {
   const [data, setData] = useState<Diagnostics | null>(null);
   const [failed, setFailed] = useState(false);
@@ -225,6 +404,19 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
   const [calls, setCalls] = useState<CallRow[]>([]);
   const [history, setHistory] = useState<HistoryRow[]>([]);
   const [recordings, setRecordings] = useState<Map<string, Recording>>(new Map());
+  const [hash, setHash] = useState(() => location.hash);
+  const [collapsed, setCollapsed] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const [theme, setTheme] = useState<'dark' | 'light'>(
+    () => (localStorage.getItem('companion.theme') as 'dark' | 'light') || 'dark',
+  );
+  const [density, setDensity] = useState<'comfortable' | 'compact'>(
+    () => (localStorage.getItem('companion.density') as 'comfortable' | 'compact') || 'comfortable',
+  );
+  const [modal, setModal] = useState<'command' | 'help' | null>(null);
+  const [commandQuery, setCommandQuery] = useState('');
+  const [confirmReconnect, setConfirmReconnect] = useState(false);
+
   const receiversRef = useRef(new Map<string, Receiver>());
   const channelRef = useRef<Channel | null>(null);
   const chunksRef = useRef<string[]>([]);
@@ -238,6 +430,39 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
   const locSeqRef = useRef(0);
   const smsSeqRef = useRef(0);
   const prevHasActiveSessionRef = useRef(false);
+
+  const route = parseRoute(hash);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem('companion.theme', theme);
+  }, [theme]);
+
+  useEffect(() => {
+    localStorage.setItem('companion.density', density);
+  }, [density]);
+
+  useEffect(() => {
+    const onHash = () => {
+      setHash(location.hash);
+      setMenu(false);
+      window.scrollTo(0, 0);
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandQuery('');
+        setModal('command');
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -283,8 +508,8 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
 
   const devices = data?.devices ?? [];
   const events = data?.events ?? [];
-  const first = devices[0];
-  const firstView = first ? normalizeDevice(first) : null;
+  const selected = route.id ? devices.find((d) => d.id === route.id) ?? devices[0] : devices[0];
+  const selectedView = selected ? normalizeDevice(selected) : null;
   const activeSessions = activeSessionsByMode(devices);
   const screenSession = activeSessions.get('screen');
   const cameraSession = activeSessions.get('camera');
@@ -292,6 +517,7 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
   const sessionsById = new Map<string, ActiveSession>();
   for (const s of activeSessions.values()) sessionsById.set(s.id, s);
   const hasActiveSession = sessionsById.size > 0;
+  const onlineCount = devices.filter((d) => normalizeDevice(d).online).length;
 
   const register = useCallback((mode: string, receiver: Receiver) => {
     receiversRef.current.set(mode, receiver);
@@ -346,7 +572,6 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
       case 'screenshot': {
         if (typeof msg.data !== 'string') return;
         if (msg.live === true) {
-          // Autonomous stream frame → the live tile (not the on-demand dialog).
           if (typeof msg.total === 'number' && liveTotalRef.current !== msg.total) {
             liveChunksRef.current = [];
             liveTotalRef.current = msg.total;
@@ -538,60 +763,46 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
     setClosedReason(null);
   }
 
-  return (
-    <main className="panel">
-      <header>
-        <h1>Android Device Companion</h1>
-        <p className="subtitle">Локальная сеть</p>
-        <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
-          <button type="button" onClick={() => void startMode('screen')}>Экран</button>
-          <button type="button" onClick={() => void startMode('camera')}>Камера</button>
-          <button type="button" onClick={() => void startMode('mic')}>Микрофон</button>
-          <button type="button" onClick={() => void startMode('control')}>Управление</button>
-          <button type="button" onClick={() => void startMode('files')}>Файлы</button>
-          <button type="button" onClick={() => void startMode('sms')}>SMS</button>
-          <button type="button" onClick={() => void startMode('contacts')}>Контакты</button>
-          <button type="button" onClick={() => void startMode('history')}>Браузер</button>
-          {hasActiveSession && (
-            <button type="button" onClick={() => void handleEnd()}>Завершить сеанс</button>
-          )}
-          <button type="button" onClick={onLogout}>Выйти</button>
-        </div>
-      </header>
+  function changeDevice(id: string) {
+    location.hash = '/devices/' + id;
+  }
 
-      {failed && (
-        <p role="alert" className="panel-error">
-          {data === null ? 'Ошибка получения данных' : 'Связь потеряна'}
-        </p>
+  function changeTheme(value: string) {
+    setTheme(value === 'light' ? 'light' : 'dark');
+  }
+
+  function changeDensity(value: string) {
+    setDensity(value === 'compact' ? 'compact' : 'comfortable');
+  }
+
+  const devicePage = selected ? (
+    <>
+      <Heading
+        title={selected.label}
+        description={`${selectedView?.online ? 'В сети' : 'Не в сети'} · управление устройством`}
+      />
+      {devices.length > 1 && (
+        <select
+          className="switch"
+          aria-label="Выбрать устройство"
+          value={selected.id}
+          onChange={(e) => changeDevice(e.target.value)}
+        >
+          {devices.map((d) => (
+            <option key={d.id} value={d.id}>{d.label}</option>
+          ))}
+        </select>
       )}
-      {closedReason !== null && <p role="status" className="placeholder">{closedReason}</p>}
-      {channelClosed !== null && <p role="status" className="placeholder">Канал: {channelClosed}</p>}
+      <div className="modebar">
+        {MODES.map(([mode, label]) => (
+          <Button key={mode} onClick={() => void startMode(mode)}>{label}</Button>
+        ))}
+        {hasActiveSession && (
+          <Button variant="danger" onClick={() => void handleEnd()}>Завершить сеанс</Button>
+        )}
+      </div>
 
-      <section className="devices" aria-label="Устройства">
-        <h2>Устройства</h2>
-        {data === null && !failed && <p className="placeholder">Загрузка…</p>}
-        {devices.map((d) => {
-          const v = normalizeDevice(d);
-          return (
-            <article key={d.id} className="device-card">
-              <div className="device-head">
-                <strong>{d.label}</strong>
-                <span className={`status ${v.online ? 'online' : 'offline'}`}>
-                  {v.online ? 'Онлайн' : 'Офлайн'}
-                </span>
-              </div>
-              <dl>
-                <dt>Сеть</dt>
-                <dd>{v.networkLabel}</dd>
-                <dt>Заряд</dt>
-                <dd>{v.batteryLabel}</dd>
-              </dl>
-            </article>
-          );
-        })}
-      </section>
-
-      <section className="tiles" aria-label="Плитки">
+      <div className="live-row">
         <MediaTile title="Экран" active={screenSession != null}>
           {screenSession != null && (
             <ModeReceiver
@@ -605,15 +816,15 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
               onText={onText}
               onClosed={onClosed}
               render={(stream) => (
-                <div style={{ position: 'relative', width: '100%' }}>
+                <div className="mediabox">
                   <LiveVideo stream={stream} />
                   <ControlOverlay
-                    screenW={firstView?.screenW ?? 1080}
-                    screenH={firstView?.screenH ?? 2400}
+                    screenW={selectedView?.screenW ?? 1080}
+                    screenH={selectedView?.screenH ?? 2400}
                     onPoint={(x, y) => sendFrame(clickJson(x, y))}
                     onScroll={(dir, x, y) => sendFrame(scrollJson(x, y, dir))}
                   />
-                  <button type="button" onClick={requestScreenshot}>Скриншот</button>
+                  <Button onClick={requestScreenshot}>Скриншот</Button>
                 </div>
               )}
             />
@@ -651,7 +862,10 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
             />
           )}
         </MediaTile>
-        <article className="tile">
+      </div>
+
+      <div className="tiles">
+        <Card className="tile">
           <h3>Тестовый ввод</h3>
           {textLog.length === 0 ? (
             <p className="placeholder">нет данных</p>
@@ -662,8 +876,8 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
               ))}
             </ul>
           )}
-        </article>
-        <article className="tile">
+        </Card>
+        <Card className="tile">
           <h3>Уведомления</h3>
           {notifyLog.length === 0 ? (
             <p className="placeholder">нет данных</p>
@@ -671,15 +885,14 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
             <ul>
               {notifyLog.map((n) => (
                 <li key={n.id}>
-                  {n.time}
-                  {n.title}
+                  {n.time} {n.title}
                   {n.body !== n.title ? ` — ${n.body}` : ''}
                 </li>
               ))}
             </ul>
           )}
-        </article>
-        <article className="tile">
+        </Card>
+        <Card className="tile">
           <h3>Буфер</h3>
           {clipLog.length === 0 ? (
             <p className="placeholder">нет данных</p>
@@ -687,14 +900,13 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
             <ul>
               {clipLog.map((c) => (
                 <li key={c.id}>
-                  {c.label}
-                  {c.text}
+                  {c.label} {c.text}
                 </li>
               ))}
             </ul>
           )}
-        </article>
-        <article className="tile">
+        </Card>
+        <Card className="tile">
           <h3>Локация</h3>
           {locLog.length === 0 ? (
             <p className="placeholder">нет данных</p>
@@ -707,40 +919,40 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
               ))}
             </ul>
           )}
-        </article>
-        <article className="tile">
+        </Card>
+        <Card className="tile">
           <h3>Live экран</h3>
-          <button type="button" onClick={toggleAutoCapture}>
-            {autoCapturing ? 'Остановить' : 'Запустить'}
-          </button>
+          <div className="tile-btnrow">
+            <Button onClick={toggleAutoCapture}>{autoCapturing ? 'Остановить' : 'Запустить'}</Button>
+          </div>
           {autoCapturing && liveFrame === null ? (
             <p className="placeholder">ожидание кадра…</p>
           ) : liveFrame !== null ? (
-            <img src={liveFrame} alt="Live экран" style={{ width: '100%', background: '#000' }} />
+            <img src={liveFrame} alt="Live экран" />
           ) : (
             <p className="placeholder">автозахват выключен</p>
           )}
-        </article>
-        <article className="tile">
+        </Card>
+        <Card className="tile">
           <h3>Файлы</h3>
           {files.length === 0 ? (
             <p className="placeholder">нет данных</p>
           ) : (
             <ul className="file-list">
               {files.map((f, i) => (
-                <li key={`f-${i}`}>
+                <li key={`f-${i}`} className="file-item">
                   <span className="file-name" title={f.uri}>{f.name || f.uri || '(без имени)'}</span>
                   <span className="file-size">{formatBytes(f.size)}</span>
                   {f.mime.startsWith('image/') && (
-                    <button type="button" onClick={() => requestFile(f, 'view')}>Показать</button>
+                    <Button onClick={() => requestFile(f, 'view')}>Показать</Button>
                   )}
-                  <button type="button" onClick={() => requestFile(f, 'download')}>Скачать</button>
+                  <Button onClick={() => requestFile(f, 'download')}>Скачать</Button>
                 </li>
               ))}
             </ul>
           )}
-        </article>
-        <article className="tile">
+        </Card>
+        <Card className="tile">
           <h3>SMS</h3>
           {smsLog.length === 0 ? (
             <p className="placeholder">нет данных</p>
@@ -753,8 +965,8 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
               ))}
             </ul>
           )}
-        </article>
-        <article className="tile">
+        </Card>
+        <Card className="tile">
           <h3>Контакты</h3>
           {contacts.length === 0 && calls.length === 0 ? (
             <p className="placeholder">нет данных</p>
@@ -780,8 +992,8 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
               )}
             </>
           )}
-        </article>
-        <article className="tile">
+        </Card>
+        <Card className="tile">
           <h3>Записи звонков</h3>
           {recordings.size === 0 ? (
             <p className="placeholder">нет данных</p>
@@ -789,18 +1001,14 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
             <ul>
               {[...recordings.entries()].map(([number, rec]) => (
                 <li key={number}>
-                  <audio
-                    controls
-                    src={recordWavDataUrl(rec.chunks, 8000)}
-                    style={{ width: '100%' }}
-                  />
+                  <audio controls src={recordWavDataUrl(rec.chunks, 8000)} />
                   {number} · {rec.seconds} c
                 </li>
               ))}
             </ul>
           )}
-        </article>
-        <article className="tile">
+        </Card>
+        <Card className="tile">
           <h3>Браузер</h3>
           {history.length === 0 ? (
             <p className="placeholder">нет данных</p>
@@ -817,38 +1025,38 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
               ))}
             </ul>
           )}
-        </article>
-        <article className="tile">
+        </Card>
+        <Card className="tile">
           <h3>Управление</h3>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button type="button" onClick={() => sendFrame(globalJson('back'))}>Назад</button>
-            <button type="button" onClick={() => sendFrame(globalJson('home'))}>Домой</button>
-            <button type="button" onClick={() => sendFrame(globalJson('recents'))}>Recent</button>
+          <div className="tile-btnrow">
+            <Button onClick={() => sendFrame(globalJson('back'))}>Назад</Button>
+            <Button onClick={() => sendFrame(globalJson('home'))}>Домой</Button>
+            <Button onClick={() => sendFrame(globalJson('recents'))}>Recent</Button>
           </div>
-          <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+          <div className="tile-inputrow">
             <input
+              className="input"
               value={typeValue}
               onChange={(e) => setTypeValue(e.target.value)}
               placeholder="Текст для ввода"
-              style={{ flex: '1 1 120px' }}
             />
-            <button type="button" onClick={() => sendFrame(typeJson(typeValue))}>Ввести</button>
+            <Button onClick={() => sendFrame(typeJson(typeValue))}>Ввести</Button>
           </div>
-        </article>
-        <article className="tile">
+        </Card>
+        <Card className="tile">
           <h3>Телеметрия</h3>
-          {firstView === null ? (
+          {selectedView === null ? (
             <p className="placeholder">нет данных</p>
           ) : (
             <dl>
               <dt>Сеть</dt>
-              <dd>{firstView.networkLabel}</dd>
+              <dd>{selectedView.networkLabel}</dd>
               <dt>Заряд</dt>
-              <dd>{firstView.batteryLabel}</dd>
+              <dd>{selectedView.batteryLabel}</dd>
             </dl>
           )}
-        </article>
-        <article className="tile">
+        </Card>
+        <Card className="tile">
           <h3>Журнал</h3>
           {events.length === 0 ? (
             <p className="placeholder">пусто</p>
@@ -859,56 +1067,269 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
               ))}
             </ul>
           )}
-        </article>
-      </section>
+        </Card>
+      </div>
+    </>
+  ) : (
+    <Heading title="Устройство не найдено" description="Нет сопряжённых устройств." />
+  );
+
+  let content: ReactNode;
+  if (data === null && !failed) {
+    content = <p className="loading">Загрузка…</p>;
+  } else if (failed && data === null) {
+    content = (
+      <Card className="stack">
+        <h2>Сервер недоступен</h2>
+        <p>Не удалось получить данные с сервера. Повторная попытка выполняется автоматически.</p>
+      </Card>
+    );
+  } else {
+    switch (route.page) {
+      case 'devices': {
+        if (route.id) {
+          content = devicePage;
+        } else {
+          content = (
+            <>
+              <Heading
+                title="Устройства"
+                description="Сопряжённые устройства и их состояние."
+                action={
+                  <Button asChild variant="default">
+                    <a href="#/connect">+ Подключить устройство</a>
+                  </Button>
+                }
+              />
+              <DeviceTable devices={devices} />
+            </>
+          );
+        }
+        break;
+      }
+      case 'activity':
+        content = (
+          <>
+            <Heading title="История" description="Журнал событий устройства." />
+            <Card>
+              <Journal events={events} />
+            </Card>
+          </>
+        );
+        break;
+      case 'settings':
+        content = (
+          <>
+            <Heading title="Настройки" description="Локальные предпочтения интерфейса." />
+            <div className="settings">
+              <Card className="stack">
+                <h2>Внешний вид</h2>
+                <label>
+                  Тема
+                  <select value={theme} onChange={(e) => changeTheme(e.target.value)}>
+                    <option value="dark">Тёмная MONO</option>
+                    <option value="light">Светлая</option>
+                  </select>
+                </label>
+                <label>
+                  Плотность таблиц
+                  <select value={density} onChange={(e) => changeDensity(e.target.value)}>
+                    <option value="comfortable">Обычная</option>
+                    <option value="compact">Компактная</option>
+                  </select>
+                </label>
+              </Card>
+              <Card className="stack">
+                <h2>Сеанс</h2>
+                <p>Сопряжение выполнено. Выйти — значит удалить локальный токен и вернуться к подключению.</p>
+                <div>
+                  <Button variant="danger" onClick={onLogout}>Выйти</Button>
+                </div>
+              </Card>
+            </div>
+          </>
+        );
+        break;
+      case 'connect':
+        content = (
+          <>
+            <Heading title="Подключение" description="Сопряжение устройства по коду." />
+            <div className="settings">
+              <Card className="stack">
+                <h2>Текущее подключение</h2>
+                <p>Сервер: <strong>{baseUrl}</strong></p>
+                <p>Устройств сопряжено: {devices.length}</p>
+                <p>В сети: {onlineCount}</p>
+              </Card>
+              <Card className="stack">
+                <h2>Подключить другое устройство</h2>
+                <p>Сопряжение однократное: новый код заменит текущую пару, а текущий сеанс будет завершён.</p>
+                {confirmReconnect ? (
+                  <div className="tile-btnrow">
+                    <Button variant="danger" onClick={onLogout}>Подтвердить и переподключиться</Button>
+                    <Button onClick={() => setConfirmReconnect(false)}>Отмена</Button>
+                  </div>
+                ) : (
+                  <div>
+                    <Button variant="default" onClick={() => setConfirmReconnect(true)}>Подключить другое устройство</Button>
+                  </div>
+                )}
+              </Card>
+            </div>
+          </>
+        );
+        break;
+      case 'dashboard':
+      default:
+        content = (
+          <>
+            <Heading
+              title="Обзор"
+              description="Состояние сопряжённых устройств и активность."
+              action={
+                <Button asChild variant="default">
+                  <a href="#/connect">+ Подключить устройство</a>
+                </Button>
+              }
+            />
+            <div className="grid4">
+              <Metric label="Устройства" value={String(devices.length).padStart(2, '0')} detail="Сопряжено" />
+              <Metric label="В сети" value={String(onlineCount).padStart(2, '0')} detail="Онлайн сейчас" />
+              <Metric label="Сеансы" value={String(sessionsById.size).padStart(2, '0')} detail="Активные потоки" />
+              <Metric label="Доступ" value={hasActiveSession ? 'Активен' : 'Готов'} detail="Web token" />
+            </div>
+            <DeviceTable devices={devices} />
+            <section className="section two">
+              <Card>
+                <h3>Недавние события</h3>
+                <Journal events={events} limit={5} />
+              </Card>
+              <Card className="stack">
+                <h3>Доступ и безопасность</h3>
+                <p>Управление выполняется через сопряжение по коду на локальном сервере.</p>
+                <a className="link" href="#/settings">Настройки безопасности <ArrowRight size={14} /></a>
+              </Card>
+            </section>
+          </>
+        );
+        break;
+    }
+  }
+
+  return (
+    <>
+      <div
+        className={
+          'shell'
+          + (collapsed ? ' collapsed' : '')
+          + (menu ? ' menu-open' : '')
+          + (density === 'compact' ? ' compact' : '')
+        }
+      >
+        <aside className="sidebar">
+          <Brand />
+          <nav className="nav" aria-label="Основное меню">
+            <p className="nav-label">WORKSPACE</p>
+            {NAV.map(([id, label, Icon]) => (
+              <a
+                key={id}
+                href={'#/' + id}
+                className={id === route.page ? 'active' : ''}
+                aria-current={id === route.page ? 'page' : undefined}
+                title={label}
+              >
+                <Icon size={16} />
+                <span>{label}</span>
+              </a>
+            ))}
+            <Button variant="ghost" onClick={() => setCollapsed(!collapsed)} aria-label="Свернуть меню">
+              <PanelLeftClose size={16} />
+              {!collapsed && <span>Свернуть</span>}
+            </Button>
+          </nav>
+          <div className="account">
+            <a href="#/settings">Мой аккаунт</a>
+            <small>Сопряжённое устройство</small>
+          </div>
+        </aside>
+        <div className="main">
+          <header className="topbar">
+            <div className="row">
+              <Button className="mobile-toggle" variant="ghost" aria-label="Открыть меню" onClick={() => setMenu(!menu)}>
+                <Menu size={16} />
+              </Button>
+              <span className="crumb">
+                Рабочее пространство / {NAV.find((n) => n[0] === route.page)?.[1] || 'Обзор'}
+              </span>
+            </div>
+            <div className="top-actions">
+              <Button variant="ghost" onClick={() => { setCommandQuery(''); setModal('command'); }}>
+                <Search size={16} /> Поиск <span className="kbd">Ctrl K</span>
+              </Button>
+              <Button variant="ghost" className="help" onClick={() => setModal('help')}>
+                <HelpCircle size={16} /> Помощь
+              </Button>
+              <Button variant="ghost" onClick={onLogout}>
+                <LogOut size={16} /> Выйти
+              </Button>
+            </div>
+          </header>
+          <main className="content">
+            {failed && data !== null && (
+              <p role="alert" className="panel-error">Связь потеряна. Повторная попытка выполняется автоматически.</p>
+            )}
+            {closedReason !== null && <p role="status" className="placeholder">{closedReason}</p>}
+            {channelClosed !== null && <p role="status" className="placeholder">Канал: {channelClosed}</p>}
+            {content}
+          </main>
+        </div>
+      </div>
 
       {shot !== null && (
-        <div
-          role="dialog"
-          aria-label="Скриншот"
-          onClick={() => setShot(null)}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(0,0,0,0.6)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 10,
-            cursor: 'zoom-out',
-          }}
-        >
-          <img
-            src={shot}
-            alt="Скриншот устройства"
-            style={{ maxWidth: '90vw', maxHeight: '80vh', background: '#000' }}
-          />
+        <div role="dialog" aria-label="Скриншот" className="overlay" onClick={() => setShot(null)}>
+          <img src={shot} alt="Скриншот устройства" />
         </div>
       )}
 
       {imagePreview !== null && (
-        <div
-          role="dialog"
-          aria-label="Просмотр файла"
-          onClick={closeImagePreview}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(0,0,0,0.6)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 10,
-            cursor: 'zoom-out',
-          }}
-        >
-          <img
-            src={imagePreview}
-            alt={imagePreviewName}
-            style={{ maxWidth: '90vw', maxHeight: '80vh', background: '#000' }}
-          />
+        <div role="dialog" aria-label="Просмотр файла" className="overlay" onClick={closeImagePreview}>
+          <img src={imagePreview} alt={imagePreviewName} />
         </div>
       )}
-    </main>
+
+      {modal !== null && (
+        <div className="modal-backdrop" onClick={() => setModal(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="row">
+              <h3>{modal === 'command' ? 'Быстрый переход' : 'О приложении'}</h3>
+              <Button variant="ghost" onClick={() => setModal(null)}>Закрыть</Button>
+            </div>
+            {modal === 'command' ? (
+              <>
+                <input
+                  autoFocus
+                  className="input"
+                  style={{ marginTop: 12, width: '100%' }}
+                  aria-label="Найти раздел"
+                  value={commandQuery}
+                  onChange={(e) => setCommandQuery(e.target.value)}
+                />
+                <div className="command-list">
+                  {NAV.filter((n) => n[1].toLowerCase().includes(commandQuery.toLowerCase())).map(([id, label, Icon]) => (
+                    <a key={id} href={'#/' + id} onClick={() => setModal(null)}>
+                      <Icon size={16} /> {label}
+                    </a>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <p className="note" style={{ marginTop: 12 }}>
+                HohloTrack — панель управления сопряжённым Android-устройством: экран, камера, микрофон, файлы, SMS, контакты, браузер и записи звонков. Доступ — по коду сопряжения на локальном сервере. Отдельных аккаунтов нет: роль профиля выполняет сопряжение.
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+    </>
   );
 }

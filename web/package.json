@@ -1,21 +1,28 @@
 {
-  "name": "companion-synthetic-demo",
+  "name": "android-device-companion-web",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "tsc --target es2022 --module commonjs --outDir .test-build src/snapshot.ts src/api.ts src/token.ts src/telemetry.ts src/signal.ts src/webrtc.ts src/control.ts src/frames.ts src/record.ts && node -e \"require('fs').writeFileSync('.test-build/package.json', JSON.stringify({type:'commonjs'}))\" && node --test tests/snapshot.test.cjs tests/api.test.cjs tests/control.test.cjs tests/telemetry.test.cjs tests/signal.test.cjs tests/webrtc.test.cjs tests/frames.test.cjs tests/record.test.cjs tests/media-lab.test.mjs tests/session-lab.test.mjs"
+    "test": "tsc --target es2022 --module commonjs --outDir .test-build src/api.ts src/token.ts src/telemetry.ts src/signal.ts src/webrtc.ts src/control.ts src/frames.ts src/record.ts && node -e \"require('fs').writeFileSync('.test-build/package.json', JSON.stringify({type:'commonjs'}))\" && node --test tests/api.test.cjs tests/control.test.cjs tests/telemetry.test.cjs tests/signal.test.cjs tests/webrtc.test.cjs tests/frames.test.cjs tests/record.test.cjs tests/media-lab.test.mjs tests/session-lab.test.mjs"
   },
   "dependencies": {
     "react": "18.3.1",
-    "react-dom": "18.3.1"
+    "react-dom": "18.3.1",
+    "lucide-react": "0.468.0",
+    "clsx": "2.1.1",
+    "tailwind-merge": "2.6.0",
+    "@radix-ui/react-slot": "1.1.1"
   },
   "devDependencies": {
     "@types/react": "18.3.18",
     "@types/react-dom": "18.3.5",
     "typescript": "5.7.3",
-    "vite": "6.4.6"
+    "vite": "6.4.6",
+    "tailwindcss": "3.4.17",
+    "postcss": "8.4.49",
+    "autoprefixer": "10.4.20"
   }
 }
