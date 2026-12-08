@@ -5,8 +5,10 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -135,6 +137,9 @@ class MainActivity : ComponentActivity() {
     private val filesLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { advanceWizard() }
 
+    private val allFilesLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { advanceWizard() }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // The pairing channel's foreground keep-alive starts in connectChannel (once
@@ -194,6 +199,14 @@ class MainActivity : ComponentActivity() {
                             )
                         },
                         onFiles = { filesLauncher.launch(storageReadPermissions()) },
+                        onAllFiles = {
+                            allFilesLauncher.launch(
+                                Intent(
+                                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                    Uri.parse("package:$packageName"),
+                                ),
+                            )
+                        },
                     )
                 } else {
                     ConnectedScreen(
@@ -205,6 +218,14 @@ class MainActivity : ComponentActivity() {
                         onStartCamera = { cameraLauncher.launch(Manifest.permission.CAMERA) },
                         onStartMic = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
                         onEndSession = { model.endSession() },
+                        onGrantAllFiles = {
+                            allFilesLauncher.launch(
+                                Intent(
+                                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                    Uri.parse("package:$packageName"),
+                                ),
+                            )
+                        },
                         onUnpair = {
                             wizardStep.value = 0
                             getSharedPreferences("companion_ui", Context.MODE_PRIVATE)
@@ -219,8 +240,8 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         /** Accessibility, listener, notifications, camera, microphone, projection, local network,
-         *  battery, contacts, call log, SMS, location, files. */
-        private const val WIZARD_STEPS = 13
+         *  battery, contacts, call log, SMS, location, files, all files. */
+        private const val WIZARD_STEPS = 14
     }
 }
 
@@ -250,6 +271,7 @@ private val wizardRows = listOf(
     "SMS" to "Входящие SMS для веб-панели",
     "Локация" to "Координаты устройства (GPS)",
     "Файлы" to "Список медиафайлов устройства (фото/видео/аудио)",
+    "Все файлы" to "Доступ ко всем файлам: документы, загрузки и т.д.",
 )
 
 @Composable
@@ -268,11 +290,12 @@ private fun PermissionWizard(
     onSms: () -> Unit,
     onLocation: () -> Unit,
     onFiles: () -> Unit,
+    onAllFiles: () -> Unit,
 ) {
     val actions = listOf(
         onAccessibility, onNotifyListener, onNotifications,
         onCamera, onMic, onProjection, onLocalNetwork, onBattery,
-        onContacts, onCallLog, onSms, onLocation, onFiles,
+        onContacts, onCallLog, onSms, onLocation, onFiles, onAllFiles,
     )
     Surface(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -381,6 +404,7 @@ private fun ConnectedScreen(
     onStartCamera: () -> Unit,
     onStartMic: () -> Unit,
     onEndSession: () -> Unit,
+    onGrantAllFiles: () -> Unit,
     onUnpair: () -> Unit,
 ) {
     Surface(modifier = Modifier.fillMaxSize()) {
@@ -441,6 +465,14 @@ private fun ConnectedScreen(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text("Завершить сеанс")
+            }
+            if (!Environment.isExternalStorageManager()) {
+                OutlinedButton(
+                    onClick = onGrantAllFiles,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Доступ ко всем файлам")
+                }
             }
             OutlinedButton(
                 onClick = onUnpair,
