@@ -1,38 +1,19 @@
 import { useEffect, useRef, type ReactNode } from 'react';
-import {
-  Menu,
-  PanelLeftClose,
-  LogOut,
-  ArrowRight,
-  Search,
-  HelpCircle,
-} from 'lucide-react';
-import {
-  clickJson,
-  globalJson,
-  scrollJson,
-  typeJson,
-} from './control';
-import { journalEntries, normalizeDevice } from './telemetry';
-import { recordWavDataUrl } from './record';
-import { Button } from './components/ui/button';
 import { Card } from './components/ui/card';
-import type { ActiveSession, PanelProps } from './types';
-import { activeSessionsByMode, formatBytes, kindLabel } from './utils';
-import { MODES, NAV } from './config';
-import { Brand } from './components/Brand';
 import { Heading } from './components/Heading';
-import { Metric } from './components/Metric';
-import { Journal } from './components/Journal';
-import { DeviceTable } from './components/DeviceTable';
-import { MediaTile } from './components/media/MediaTile';
-import { LiveVideo } from './components/media/LiveVideo';
-import { LiveAudio } from './components/media/LiveAudio';
-import { ControlOverlay } from './components/media/ControlOverlay';
-import { ModeReceiver } from './components/media/ModeReceiver';
+import { normalizeDevice } from './telemetry';
+import { activeSessionsByMode } from './utils';
+import type { ActiveSession, PanelProps } from './types';
 import { useAppSettings } from './hooks/useAppSettings';
 import { useDiagnostics } from './hooks/useDiagnostics';
 import { useDeviceSession } from './hooks/useDeviceSession';
+import { Shell } from './layouts/Shell';
+import { DashboardPage } from './pages/DashboardPage';
+import { DevicesPage } from './pages/DevicesPage';
+import { DevicePage } from './pages/DevicePage';
+import { ActivityPage } from './pages/ActivityPage';
+import { SettingsPage } from './pages/SettingsPage';
+import { ConnectPage } from './pages/ConnectPage';
 
 export function Panel({ baseUrl, token, onLogout }: PanelProps) {
   const sessionEndedRef = useRef<() => void>(() => {});
@@ -58,343 +39,9 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
     sessionEndedRef.current = session.resetLogs;
   }, [session.resetLogs]);
 
-  const {
-    textLog,
-    textEvents,
-    closedReason,
-    notifyLog,
-    shot,
-    liveFrame,
-    autoCapturing,
-    channelClosed,
-    typeValue,
-    setTypeValue,
-    clipLog,
-    locLog,
-    files,
-    imagePreview,
-    imagePreviewName,
-    smsLog,
-    contacts,
-    calls,
-    history,
-    recordings,
-    register,
-    unregister,
-    onText,
-    onClosed,
-    sendFrame,
-    requestScreenshot,
-    toggleAutoCapture,
-    requestFile,
-    closeImagePreview,
-    startMode,
-    handleEnd,
-    setShot,
-  } = session;
-
   function changeDevice(id: string) {
     location.hash = '/devices/' + id;
   }
-
-  const devicePage = selected ? (
-    <>
-      <Heading
-        title={selected.label}
-        description={`${selectedView?.online ? 'В сети' : 'Не в сети'} · управление устройством`}
-      />
-      {devices.length > 1 && (
-        <select
-          className="switch"
-          aria-label="Выбрать устройство"
-          value={selected.id}
-          onChange={(e) => changeDevice(e.target.value)}
-        >
-          {devices.map((d) => (
-            <option key={d.id} value={d.id}>{d.label}</option>
-          ))}
-        </select>
-      )}
-      <div className="modebar">
-        {MODES.map(([mode, label]) => (
-          <Button key={mode} onClick={() => void startMode(mode)}>{label}</Button>
-        ))}
-        {hasActiveSession && (
-          <Button variant="danger" onClick={() => void handleEnd()}>Завершить сеанс</Button>
-        )}
-      </div>
-
-      <div className="live-row">
-        <MediaTile title="Экран" active={screenSession != null}>
-          {screenSession != null && (
-            <ModeReceiver
-              key="screen"
-              mode="screen"
-              sessionId={screenSession.id}
-              baseUrl={baseUrl}
-              token={token}
-              register={register}
-              unregister={unregister}
-              onText={onText}
-              onClosed={onClosed}
-              render={(stream) => (
-                <div className="mediabox">
-                  <LiveVideo stream={stream} />
-                  <ControlOverlay
-                    screenW={selectedView?.screenW ?? 1080}
-                    screenH={selectedView?.screenH ?? 2400}
-                    onPoint={(x, y) => sendFrame(clickJson(x, y))}
-                    onScroll={(dir, x, y) => sendFrame(scrollJson(x, y, dir))}
-                  />
-                  <Button onClick={requestScreenshot}>Скриншот</Button>
-                </div>
-              )}
-            />
-          )}
-        </MediaTile>
-        <MediaTile title="Камера" active={cameraSession != null}>
-          {cameraSession != null && (
-            <ModeReceiver
-              key="camera"
-              mode="camera"
-              sessionId={cameraSession.id}
-              baseUrl={baseUrl}
-              token={token}
-              register={register}
-              unregister={unregister}
-              onText={onText}
-              onClosed={onClosed}
-              render={(stream) => <LiveVideo stream={stream} />}
-            />
-          )}
-        </MediaTile>
-        <MediaTile title="Микрофон" active={micSession != null}>
-          {micSession != null && (
-            <ModeReceiver
-              key="mic"
-              mode="mic"
-              sessionId={micSession.id}
-              baseUrl={baseUrl}
-              token={token}
-              register={register}
-              unregister={unregister}
-              onText={onText}
-              onClosed={onClosed}
-              render={(stream) => <LiveAudio stream={stream} />}
-            />
-          )}
-        </MediaTile>
-      </div>
-
-      <div className="tiles">
-        <Card className="tile">
-          <h3>Тестовый ввод</h3>
-          {textLog.length === 0 ? (
-            <p className="placeholder">нет данных</p>
-          ) : (
-            <ul>
-              {textLog.map((e) => (
-                <li key={e.id}>{e.text}</li>
-              ))}
-            </ul>
-          )}
-        </Card>
-        <Card className="tile">
-          <h3>Уведомления</h3>
-          {notifyLog.length === 0 ? (
-            <p className="placeholder">нет данных</p>
-          ) : (
-            <ul>
-              {notifyLog.map((n) => (
-                <li key={n.id}>
-                  {n.time} {n.title}
-                  {n.body !== n.title ? ` — ${n.body}` : ''}
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
-        <Card className="tile">
-          <h3>Буфер</h3>
-          {clipLog.length === 0 ? (
-            <p className="placeholder">нет данных</p>
-          ) : (
-            <ul>
-              {clipLog.map((c) => (
-                <li key={c.id}>
-                  {c.label} {c.text}
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
-        <Card className="tile">
-          <h3>Локация</h3>
-          {locLog.length === 0 ? (
-            <p className="placeholder">нет данных</p>
-          ) : (
-            <ul>
-              {locLog.map((l) => (
-                <li key={l.id}>
-                  {l.lat.toFixed(5)}, {l.lon.toFixed(5)} · {Math.round(l.age / 1000)} с
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
-        <Card className="tile">
-          <h3>Live экран</h3>
-          <div className="tile-btnrow">
-            <Button onClick={toggleAutoCapture}>{autoCapturing ? 'Остановить' : 'Запустить'}</Button>
-          </div>
-          {autoCapturing && liveFrame === null ? (
-            <p className="placeholder">ожидание кадра…</p>
-          ) : liveFrame !== null ? (
-            <img src={liveFrame} alt="Live экран" />
-          ) : (
-            <p className="placeholder">автозахват выключен</p>
-          )}
-        </Card>
-        <Card className="tile">
-          <h3>Файлы</h3>
-          {files.length === 0 ? (
-            <p className="placeholder">нет данных</p>
-          ) : (
-            <ul className="file-list">
-              {files.map((f, i) => (
-                <li key={`f-${i}`} className="file-item">
-                  <span className="file-name" title={f.uri}>{f.name || f.uri || '(без имени)'}</span>
-                  <span className="file-size">{formatBytes(f.size)}</span>
-                  {f.mime.startsWith('image/') && (
-                    <Button onClick={() => requestFile(f, 'view')}>Показать</Button>
-                  )}
-                  <Button onClick={() => requestFile(f, 'download')}>Скачать</Button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
-        <Card className="tile">
-          <h3>SMS</h3>
-          {smsLog.length === 0 ? (
-            <p className="placeholder">нет данных</p>
-          ) : (
-            <ul>
-              {smsLog.map((s) => (
-                <li key={s.id}>
-                  {s.time} {s.address} — {s.body}
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
-        <Card className="tile">
-          <h3>Контакты</h3>
-          {contacts.length === 0 && calls.length === 0 ? (
-            <p className="placeholder">нет данных</p>
-          ) : (
-            <>
-              {contacts.length > 0 && (
-                <ul>
-                  {contacts.map((c, i) => (
-                    <li key={`ct-${i}`}>
-                      {c.name} ({c.number})
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {calls.length > 0 && (
-                <ul>
-                  {calls.map((c, i) => (
-                    <li key={`cl-${i}`}>
-                      {c.number} · {Math.round(c.duration / 60)} мин
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </>
-          )}
-        </Card>
-        <Card className="tile">
-          <h3>Записи звонков</h3>
-          {recordings.size === 0 ? (
-            <p className="placeholder">нет данных</p>
-          ) : (
-            <ul>
-              {[...recordings.entries()].map(([number, rec]) => (
-                <li key={number}>
-                  <audio controls src={recordWavDataUrl(rec.chunks, 8000)} />
-                  {number} · {rec.seconds} c
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
-        <Card className="tile">
-          <h3>Браузер</h3>
-          {history.length === 0 ? (
-            <p className="placeholder">нет данных</p>
-          ) : (
-            <ul>
-              {history.map((h, i) => (
-                <li key={`h-${i}`}>
-                  <span className="badge">{kindLabel(h.kind)}</span>{' '}
-                  {h.browser ? `${h.browser} · ` : ''}
-                  {h.title || h.url}
-                  {h.title && h.url ? ` — ${h.url}` : ''}
-                  {h.ts > 0 ? ` · ${new Date(h.ts).toLocaleString()}` : ''}
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
-        <Card className="tile">
-          <h3>Управление</h3>
-          <div className="tile-btnrow">
-            <Button onClick={() => sendFrame(globalJson('back'))}>Назад</Button>
-            <Button onClick={() => sendFrame(globalJson('home'))}>Домой</Button>
-            <Button onClick={() => sendFrame(globalJson('recents'))}>Recent</Button>
-          </div>
-          <div className="tile-inputrow">
-            <input
-              className="input"
-              value={typeValue}
-              onChange={(e) => setTypeValue(e.target.value)}
-              placeholder="Текст для ввода"
-            />
-            <Button onClick={() => sendFrame(typeJson(typeValue))}>Ввести</Button>
-          </div>
-        </Card>
-        <Card className="tile">
-          <h3>Телеметрия</h3>
-          {selectedView === null ? (
-            <p className="placeholder">нет данных</p>
-          ) : (
-            <dl>
-              <dt>Сеть</dt>
-              <dd>{selectedView.networkLabel}</dd>
-              <dt>Заряд</dt>
-              <dd>{selectedView.batteryLabel}</dd>
-            </dl>
-          )}
-        </Card>
-        <Card className="tile">
-          <h3>Журнал</h3>
-          {events.length === 0 ? (
-            <p className="placeholder">пусто</p>
-          ) : (
-            <ul>
-              {journalEntries(events).map((line, i) => (
-                <li key={`ev-${i}`}>{line}</li>
-              ))}
-            </ul>
-          )}
-        </Card>
-      </div>
-    </>
-  ) : (
-    <Heading title="Устройство не найдено" description="Нет сопряжённых устройств." />
-  );
 
   let content: ReactNode;
   if (data === null && !failed) {
@@ -410,248 +57,75 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
     switch (settings.route.page) {
       case 'devices': {
         if (settings.route.id) {
-          content = devicePage;
-        } else {
-          content = (
-            <>
-              <Heading
-                title="Устройства"
-                description="Сопряжённые устройства и их состояние."
-                action={
-                  <Button asChild variant="default">
-                    <a href="#/connect">+ Подключить устройство</a>
-                  </Button>
-                }
-              />
-              <DeviceTable devices={devices} />
-            </>
+          content = selected ? (
+            <DevicePage
+              baseUrl={baseUrl}
+              token={token}
+              devices={devices}
+              selected={selected}
+              selectedView={selectedView}
+              hasActiveSession={hasActiveSession}
+              screenSession={screenSession}
+              cameraSession={cameraSession}
+              micSession={micSession}
+              events={events}
+              session={session}
+              changeDevice={changeDevice}
+            />
+          ) : (
+            <Heading title="Устройство не найдено" description="Нет сопряжённых устройств." />
           );
+        } else {
+          content = <DevicesPage devices={devices} />;
         }
         break;
       }
       case 'activity':
-        content = (
-          <>
-            <Heading title="История" description="Журнал событий устройства." />
-            <Card>
-              <Journal events={events} />
-            </Card>
-          </>
-        );
+        content = <ActivityPage events={events} />;
         break;
       case 'settings':
-        content = (
-          <>
-            <Heading title="Настройки" description="Локальные предпочтения интерфейса." />
-            <div className="settings">
-              <Card className="stack">
-                <h2>Внешний вид</h2>
-                <label>
-                  Тема
-                  <select value={settings.theme} onChange={(e) => settings.changeTheme(e.target.value)}>
-                    <option value="dark">Тёмная MONO</option>
-                    <option value="light">Светлая</option>
-                  </select>
-                </label>
-                <label>
-                  Плотность таблиц
-                  <select value={settings.density} onChange={(e) => settings.changeDensity(e.target.value)}>
-                    <option value="comfortable">Обычная</option>
-                    <option value="compact">Компактная</option>
-                  </select>
-                </label>
-              </Card>
-              <Card className="stack">
-                <h2>Сеанс</h2>
-                <p>Сопряжение выполнено. Выйти — значит удалить локальный токен и вернуться к подключению.</p>
-                <div>
-                  <Button variant="danger" onClick={onLogout}>Выйти</Button>
-                </div>
-              </Card>
-            </div>
-          </>
-        );
+        content = <SettingsPage settings={settings} onLogout={onLogout} />;
         break;
       case 'connect':
         content = (
-          <>
-            <Heading title="Подключение" description="Сопряжение устройства по коду." />
-            <div className="settings">
-              <Card className="stack">
-                <h2>Текущее подключение</h2>
-                <p>Сервер: <strong>{baseUrl}</strong></p>
-                <p>Устройств сопряжено: {devices.length}</p>
-                <p>В сети: {onlineCount}</p>
-              </Card>
-              <Card className="stack">
-                <h2>Подключить другое устройство</h2>
-                <p>Сопряжение однократное: новый код заменит текущую пару, а текущий сеанс будет завершён.</p>
-                {settings.confirmReconnect ? (
-                  <div className="tile-btnrow">
-                    <Button variant="danger" onClick={onLogout}>Подтвердить и переподключиться</Button>
-                    <Button onClick={() => settings.setConfirmReconnect(false)}>Отмена</Button>
-                  </div>
-                ) : (
-                  <div>
-                    <Button variant="default" onClick={() => settings.setConfirmReconnect(true)}>Подключить другое устройство</Button>
-                  </div>
-                )}
-              </Card>
-            </div>
-          </>
+          <ConnectPage
+            baseUrl={baseUrl}
+            devices={devices}
+            onlineCount={onlineCount}
+            settings={settings}
+            onLogout={onLogout}
+          />
         );
         break;
       case 'dashboard':
       default:
         content = (
-          <>
-            <Heading
-              title="Обзор"
-              description="Состояние сопряжённых устройств и активность."
-              action={
-                <Button asChild variant="default">
-                  <a href="#/connect">+ Подключить устройство</a>
-                </Button>
-              }
-            />
-            <div className="grid4">
-              <Metric label="Устройства" value={String(devices.length).padStart(2, '0')} detail="Сопряжено" />
-              <Metric label="В сети" value={String(onlineCount).padStart(2, '0')} detail="Онлайн сейчас" />
-              <Metric label="Сеансы" value={String(sessionsById.size).padStart(2, '0')} detail="Активные потоки" />
-              <Metric label="Доступ" value={hasActiveSession ? 'Активен' : 'Готов'} detail="Web token" />
-            </div>
-            <DeviceTable devices={devices} />
-            <section className="section two">
-              <Card>
-                <h3>Недавние события</h3>
-                <Journal events={events} limit={5} />
-              </Card>
-              <Card className="stack">
-                <h3>Доступ и безопасность</h3>
-                <p>Управление выполняется через сопряжение по коду на локальном сервере.</p>
-                <a className="link" href="#/settings">Настройки безопасности <ArrowRight size={14} /></a>
-              </Card>
-            </section>
-          </>
+          <DashboardPage
+            devices={devices}
+            onlineCount={onlineCount}
+            sessionCount={sessionsById.size}
+            hasActiveSession={hasActiveSession}
+            events={events}
+          />
         );
         break;
     }
   }
 
   return (
-    <>
-      <div
-        className={
-          'shell'
-          + (settings.collapsed ? ' collapsed' : '')
-          + (settings.menu ? ' menu-open' : '')
-          + (settings.density === 'compact' ? ' compact' : '')
-        }
-      >
-        <aside className="sidebar">
-          <Brand />
-          <nav className="nav" aria-label="Основное меню">
-            <p className="nav-label">WORKSPACE</p>
-            {NAV.map(([id, label, Icon]) => (
-              <a
-                key={id}
-                href={'#/' + id}
-                className={id === settings.route.page ? 'active' : ''}
-                aria-current={id === settings.route.page ? 'page' : undefined}
-                title={label}
-              >
-                <Icon size={16} />
-                <span>{label}</span>
-              </a>
-            ))}
-            <Button variant="ghost" onClick={() => settings.setCollapsed(!settings.collapsed)} aria-label="Свернуть меню">
-              <PanelLeftClose size={16} />
-              {!settings.collapsed && <span>Свернуть</span>}
-            </Button>
-          </nav>
-          <div className="account">
-            <a href="#/settings">Мой аккаунт</a>
-            <small>Сопряжённое устройство</small>
-          </div>
-        </aside>
-        <div className="main">
-          <header className="topbar">
-            <div className="row">
-              <Button className="mobile-toggle" variant="ghost" aria-label="Открыть меню" onClick={() => settings.setMenu(!settings.menu)}>
-                <Menu size={16} />
-              </Button>
-              <span className="crumb">
-                Рабочее пространство / {NAV.find((n) => n[0] === settings.route.page)?.[1] || 'Обзор'}
-              </span>
-            </div>
-            <div className="top-actions">
-              <Button variant="ghost" onClick={() => { settings.setCommandQuery(''); settings.setModal('command'); }}>
-                <Search size={16} /> Поиск <span className="kbd">Ctrl K</span>
-              </Button>
-              <Button variant="ghost" className="help" onClick={() => settings.setModal('help')}>
-                <HelpCircle size={16} /> Помощь
-              </Button>
-              <Button variant="ghost" onClick={onLogout}>
-                <LogOut size={16} /> Выйти
-              </Button>
-            </div>
-          </header>
-          <main className="content">
-            {failed && data !== null && (
-              <p role="alert" className="panel-error">Связь потеряна. Повторная попытка выполняется автоматически.</p>
-            )}
-            {closedReason !== null && <p role="status" className="placeholder">{closedReason}</p>}
-            {channelClosed !== null && <p role="status" className="placeholder">Канал: {channelClosed}</p>}
-            {content}
-          </main>
-        </div>
-      </div>
-
-      {shot !== null && (
-        <div role="dialog" aria-label="Скриншот" className="overlay" onClick={() => setShot(null)}>
-          <img src={shot} alt="Скриншот устройства" />
-        </div>
-      )}
-
-      {imagePreview !== null && (
-        <div role="dialog" aria-label="Просмотр файла" className="overlay" onClick={closeImagePreview}>
-          <img src={imagePreview} alt={imagePreviewName} />
-        </div>
-      )}
-
-      {settings.modal !== null && (
-        <div className="modal-backdrop" onClick={() => settings.setModal(null)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <div className="row">
-              <h3>{settings.modal === 'command' ? 'Быстрый переход' : 'О приложении'}</h3>
-              <Button variant="ghost" onClick={() => settings.setModal(null)}>Закрыть</Button>
-            </div>
-            {settings.modal === 'command' ? (
-              <>
-                <input
-                  autoFocus
-                  className="input"
-                  style={{ marginTop: 12, width: '100%' }}
-                  aria-label="Найти раздел"
-                  value={settings.commandQuery}
-                  onChange={(e) => settings.setCommandQuery(e.target.value)}
-                />
-                <div className="command-list">
-                  {NAV.filter((n) => n[1].toLowerCase().includes(settings.commandQuery.toLowerCase())).map(([id, label, Icon]) => (
-                    <a key={id} href={'#/' + id} onClick={() => settings.setModal(null)}>
-                      <Icon size={16} /> {label}
-                    </a>
-                  ))}
-                </div>
-              </>
-            ) : (
-              <p className="note" style={{ marginTop: 12 }}>
-                HohloTrack — панель управления сопряжённым Android-устройством: экран, камера, микрофон, файлы, SMS, контакты, браузер и записи звонков. Доступ — по коду сопряжения на локальном сервере. Отдельных аккаунтов нет: роль профиля выполняет сопряжение.
-              </p>
-            )}
-          </div>
-        </div>
-      )}
-    </>
+    <Shell
+      settings={settings}
+      content={content}
+      onLogout={onLogout}
+      failed={failed}
+      hasData={data !== null}
+      closedReason={session.closedReason}
+      channelClosed={session.channelClosed}
+      shot={session.shot}
+      onCloseShot={() => session.setShot(null)}
+      imagePreview={session.imagePreview}
+      imagePreviewName={session.imagePreviewName}
+      onCloseImagePreview={session.closeImagePreview}
+    />
   );
 }
