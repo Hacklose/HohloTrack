@@ -13,7 +13,6 @@ import {
   diagnostics,
   downloadFile,
   endSession,
-  signalUrl,
   type Diagnostics,
 } from './api';
 import { Channel } from './channel';
@@ -23,9 +22,7 @@ import {
   clickJson,
   fileGetJson,
   globalJson,
-  mapVideoTap,
   screenshotJson,
-  scrollDir,
   scrollJson,
   sessionJoinJson,
   typeJson,
@@ -69,130 +66,11 @@ import { Heading } from './components/Heading';
 import { Metric } from './components/Metric';
 import { Journal } from './components/Journal';
 import { DeviceTable } from './components/DeviceTable';
-
-function MediaTile({ title, active, children }: { title: string; active: boolean; children?: ReactNode }) {
-  const hasMedia = children != null && children !== false;
-  return (
-    <Card className="tile">
-      <h3>{title}</h3>
-      {hasMedia ? (
-        children
-      ) : active ? (
-        <p className="live">сеанс активен</p>
-      ) : (
-        <p className="placeholder">ожидает сеанс</p>
-      )}
-    </Card>
-  );
-}
-
-function LiveVideo({ stream }: { stream: MediaStream | null }) {
-  const ref = useRef<HTMLVideoElement | null>(null);
-  useEffect(() => {
-    if (ref.current) ref.current.srcObject = stream;
-  }, [stream]);
-  return <video ref={ref} autoPlay playsInline muted />;
-}
-
-/** Transparent canvas over the live video: taps → click, wheel → scroll frames. */
-function ControlOverlay({
-  screenW,
-  screenH,
-  onPoint,
-  onScroll,
-}: {
-  screenW: number;
-  screenH: number;
-  onPoint: (x: number, y: number) => void;
-  onScroll: (dir: string, x: number, y: number) => void;
-}) {
-  const handleTap = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const p = mapVideoTap(e.clientX - rect.left, e.clientY - rect.top, rect.width, rect.height, screenW, screenH);
-    onPoint(p.x, p.y);
-  };
-  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const p = mapVideoTap(rect.width / 2, rect.height / 2, rect.width, rect.height, screenW, screenH);
-    onScroll(scrollDir(e.deltaY), p.x, p.y);
-  };
-  return (
-    <canvas
-      onPointerDown={handleTap}
-      onWheel={handleWheel}
-      style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', touchAction: 'none' }}
-    />
-  );
-}
-
-function LiveAudio({ stream }: { stream: MediaStream | null }) {
-  const ref = useRef<HTMLAudioElement | null>(null);
-  useEffect(() => {
-    if (ref.current) ref.current.srcObject = stream;
-  }, [stream]);
-  return <audio ref={ref} autoPlay />;
-}
-
-type ModeStatus = 'connecting' | 'failed' | null;
-
-/** Owns one Receiver for a single mode, rendering live media from its own stream. */
-function ModeReceiver({
-  mode,
-  sessionId,
-  baseUrl,
-  token,
-  register,
-  unregister,
-  onText,
-  onClosed,
-  render,
-}: {
-  mode: string;
-  sessionId: string;
-  baseUrl: string;
-  token: string;
-  register: (mode: string, receiver: Receiver) => void;
-  unregister: (mode: string, receiver: Receiver) => void;
-  onText: (text: string) => void;
-  onClosed: (reason: string) => void;
-  render: (stream: MediaStream) => ReactNode;
-}) {
-  const [stream, setStream] = useState<MediaStream | null>(null);
-  const [status, setStatus] = useState<ModeStatus>('connecting');
-
-  useEffect(() => {
-    const receiver = new Receiver();
-    register(mode, receiver);
-    setStatus('connecting');
-    receiver.start(
-      signalUrl(baseUrl, sessionId),
-      token,
-      (s) => {
-        setStream(s);
-        setStatus(null);
-      },
-      onText,
-      (reason) => {
-        if (reason === 'teardown') return;
-        onClosed(reason);
-        setStatus('failed');
-        setStream(null);
-      },
-    );
-    return () => {
-      receiver.stop('teardown');
-      unregister(mode, receiver);
-    };
-  }, [mode, sessionId, baseUrl, token, register, unregister, onText, onClosed]);
-
-  return (
-    <>
-      {status === 'connecting' && <p className="live">подключение…</p>}
-      {status === 'failed' && <p className="placeholder">ошибка соединения</p>}
-      {stream !== null && render(stream)}
-    </>
-  );
-}
+import { MediaTile } from './components/media/MediaTile';
+import { LiveVideo } from './components/media/LiveVideo';
+import { LiveAudio } from './components/media/LiveAudio';
+import { ControlOverlay } from './components/media/ControlOverlay';
+import { ModeReceiver } from './components/media/ModeReceiver';
 
 export function Panel({ baseUrl, token, onLogout }: PanelProps) {
   const [data, setData] = useState<Diagnostics | null>(null);
