@@ -235,15 +235,9 @@ dd { margin: 2px 0 0; overflow-wrap: anywhere; font-size: 13px; }
 .section-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
 .state-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 500; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); white-space: nowrap; }
 .state-chip:before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--dim); flex-shrink: 0; }
-.state-chip.active, .state-chip.completed { color: var(--success); border-color: color-mix(in srgb, var(--success) 40%, var(--border)); background: color-mix(in srgb, var(--success) 8%, transparent); }
-.state-chip.active:before, .state-chip.completed:before { background: var(--success); }
-.state-chip.awaiting_consent { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 40%, var(--border)); background: color-mix(in srgb, var(--warning) 8%, transparent); }
-.state-chip.awaiting_consent:before { background: var(--warning); }
-.state-chip.permission_denied, .state-chip.error { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, var(--border)); background: color-mix(in srgb, var(--danger) 8%, transparent); }
-.state-chip.permission_denied:before, .state-chip.error:before { background: var(--danger); }
+.state-chip.active { color: var(--success); border-color: color-mix(in srgb, var(--success) 40%, var(--border)); background: color-mix(in srgb, var(--success) 8%, transparent); }
+.state-chip.active:before { background: var(--success); }
 .state-banner { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border-radius: var(--radius); font-size: 13px; border: 1px solid var(--border); background: var(--card); margin: 16px 0 0; }
 .state-banner:before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
 .state-banner.suc { border-color: color-mix(in srgb, var(--success) 45%, var(--border)); background: color-mix(in srgb, var(--success) 7%, var(--card)); color: var(--success); }
-.state-banner.warn { border-color: color-mix(in srgb, var(--warning) 45%, var(--border)); background: color-mix(in srgb, var(--warning) 7%, var(--card)); color: var(--warning); }
-.state-banner.dng { border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); background: color-mix(in srgb, var(--danger) 7%, var(--card)); color: var(--danger); }
 .state-banner.mut { color: var(--muted); }

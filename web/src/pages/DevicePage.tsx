@@ -12,6 +12,7 @@ import { LiveAudio } from '../components/media/LiveAudio';
 import { ControlOverlay } from '../components/media/ControlOverlay';
 import { ModeReceiver } from '../components/media/ModeReceiver';
 import type { DeviceSession } from '../hooks/useDeviceSession';
+import { bannerFor, dataState, readSessionState, stateLabel, toUiState, type UiState } from '../deviceState';
 import { TextInputTile } from '../components/tiles/TextInputTile';
 import { NotificationsTile } from '../components/tiles/NotificationsTile';
 import { ClipboardTile } from '../components/tiles/ClipboardTile';
@@ -39,74 +40,6 @@ export interface DevicePageProps {
   events: unknown[];
   session: DeviceSession;
   changeDevice: (id: string) => void;
-}
-
-type UiState =
-  | 'default'
-  | 'loading'
-  | 'empty'
-  | 'offline'
-  | 'awaiting_consent'
-  | 'active'
-  | 'permission_denied'
-  | 'error'
-  | 'completed';
-
-/** Read the device's current `active_session.state` string ('' when absent). */
-function readSessionState(selected: DeviceDiagnostic): string {
-  const s = selected.active_session;
-  if (typeof s === 'object' && s !== null) {
-    const state = (s as Record<string, unknown>).state;
-    if (typeof state === 'string') return state;
-  }
-  return '';
-}
-
-/** Map a backend session state onto the mockup's UI state vocabulary. */
-function toUiState(state: string): UiState {
-  switch (state) {
-    case 'active': return 'active';
-    case 'completed': return 'completed';
-    case 'permission_denied': return 'permission_denied';
-    case 'error': return 'error';
-    case 'awaiting_consent':
-    case 'draft':
-    case 'consent':
-      return 'awaiting_consent';
-    default: return 'default';
-  }
-}
-
-function stateLabel(state: UiState): string {
-  switch (state) {
-    case 'offline': return 'не в сети';
-    case 'active': return 'активно';
-    case 'empty': return 'пусто';
-    case 'awaiting_consent': return 'ожидание согласия';
-    case 'permission_denied': return 'доступ отклонён';
-    case 'completed': return 'завершено';
-    case 'error': return 'ошибка';
-    case 'loading': return 'загрузка…';
-    default: return 'готово';
-  }
-}
-
-/** Data-section state: offline wins, else active vs empty by data presence. */
-function dataState(online: boolean, hasData: boolean): UiState {
-  if (!online) return 'offline';
-  return hasData ? 'active' : 'empty';
-}
-
-function bannerFor(state: UiState): { cls: string; text: string } | null {
-  switch (state) {
-    case 'offline': return { cls: 'mut', text: 'Устройство не в сети. Действия будут недоступны до восстановления связи.' };
-    case 'awaiting_consent': return { cls: 'warn', text: 'Ожидание согласия владельца устройства…' };
-    case 'active': return { cls: 'suc', text: 'Сеанс активен — данные передаются в реальном времени.' };
-    case 'permission_denied': return { cls: 'dng', text: 'Владелец отклонил доступ к этой функции.' };
-    case 'error': return { cls: 'dng', text: 'Ошибка: не удалось установить соединение с устройством.' };
-    case 'completed': return { cls: 'suc', text: 'Сеанс завершён.' };
-    default: return null;
-  }
 }
 
 function Section({ title, sub, state, children }: { title: string; sub?: string; state: UiState; children: ReactNode }) {
