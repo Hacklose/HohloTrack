@@ -1,16 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  LayoutDashboard,
-  Smartphone,
-  History,
-  Settings as Gear,
   Menu,
   PanelLeftClose,
   LogOut,
   ArrowRight,
   Search,
   HelpCircle,
-  MonitorSmartphone,
 } from 'lucide-react';
 import {
   channelUrl,
@@ -56,75 +51,20 @@ import { recordWavDataUrl } from './record';
 import { Receiver } from './webrtc';
 import { Button } from './components/ui/button';
 import { Card } from './components/ui/card';
-
-export type PanelProps = {
-  baseUrl: string;
-  token: string;
-  onLogout: () => void;
-};
-
-type TextEntry = { id: number; text: string };
-type NotifyEntry = { id: number; app: string; title: string; body: string; time: string };
-type ClipEntry = { id: number; label: string; text: string };
-type LocEntry = { id: number; lat: number; lon: number; age: number };
-type SmsEntry = { id: number; address: string; body: string; time: string };
-type Recording = { chunks: string[]; seconds: number };
-type PendingFile = { action: 'view' | 'download'; name: string };
-
-function kindLabel(kind: string): string {
-  if (kind === 'bookmark') return 'Закладка';
-  if (kind === 'search') return 'Поиск';
-  return 'История';
-}
-
-function formatBytes(n: number): string {
-  if (!Number.isFinite(n) || n <= 0) return '—';
-  const units = ['Б', 'КБ', 'МБ', 'ГБ'];
-  let v = n;
-  let u = 0;
-  while (v >= 1024 && u < units.length - 1) {
-    v /= 1024;
-    u += 1;
-  }
-  return `${v.toFixed(v >= 100 ? 0 : 1)} ${units[u]}`;
-}
-
-function isObject(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null;
-}
-
-type ActiveSession = { id: string; mode: string };
-
-function activeSessionOf(device: DeviceDiagnostic): ActiveSession | null {
-  const s = device.active_session;
-  if (!isObject(s)) return null;
-  if (s.state !== 'active') return null;
-  if (typeof s.id !== 'string' || typeof s.mode !== 'string') return null;
-  return { id: s.id, mode: s.mode };
-}
-
-/** mode → active session, first device wins per mode, so every active mode gets a live receiver. */
-function activeSessionsByMode(devices: DeviceDiagnostic[]): Map<string, ActiveSession> {
-  const byMode = new Map<string, ActiveSession>();
-  for (const d of devices) {
-    const s = activeSessionOf(d);
-    if (s !== null && !byMode.has(s.mode)) byMode.set(s.mode, s);
-  }
-  return byMode;
-}
-
-const NAV = [
-  ['dashboard', 'Обзор', LayoutDashboard],
-  ['devices', 'Устройства', Smartphone],
-  ['connect', 'Подключение', MonitorSmartphone],
-  ['activity', 'История', History],
-  ['settings', 'Настройки', Gear],
-] as const;
-
-function parseRoute(hash: string): { page: string; id?: string } {
-  const parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean);
-  return { page: parts[0] || 'dashboard', id: parts[1] };
-}
+import type {
+  ActiveSession,
+  ClipEntry,
+  LocEntry,
+  NotifyEntry,
+  PanelProps,
+  PendingFile,
+  Recording,
+  SmsEntry,
+  TextEntry,
+} from './types';
+import { activeSessionsByMode, formatBytes, isObject, kindLabel } from './utils';
+import { MODES, NAV } from './config';
+import { parseRoute } from './router';
 
 const Brand = () => (
   <a href="#/dashboard" className="brand">
@@ -370,17 +310,6 @@ function ModeReceiver({
     </>
   );
 }
-
-const MODES = [
-  ['screen', 'Экран'],
-  ['camera', 'Камера'],
-  ['mic', 'Микрофон'],
-  ['control', 'Управление'],
-  ['files', 'Файлы'],
-  ['sms', 'SMS'],
-  ['contacts', 'Контакты'],
-  ['history', 'Браузер'],
-] as const;
 
 export function Panel({ baseUrl, token, onLogout }: PanelProps) {
   const [data, setData] = useState<Diagnostics | null>(null);

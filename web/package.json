@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "tsc --target es2022 --module commonjs --outDir .test-build src/api.ts src/token.ts src/telemetry.ts src/signal.ts src/webrtc.ts src/control.ts src/frames.ts src/record.ts && node -e \"require('fs').writeFileSync('.test-build/package.json', JSON.stringify({type:'commonjs'}))\" && node --test tests/api.test.cjs tests/control.test.cjs tests/telemetry.test.cjs tests/signal.test.cjs tests/webrtc.test.cjs tests/frames.test.cjs tests/record.test.cjs tests/media-lab.test.mjs tests/session-lab.test.mjs"
+    "test": "tsc --target es2022 --module commonjs --outDir .test-build src/api.ts src/token.ts src/telemetry.ts src/signal.ts src/webrtc.ts src/control.ts src/frames.ts src/record.ts src/utils.ts src/router.ts && node -e \"require('fs').writeFileSync('.test-build/package.json', JSON.stringify({type:'commonjs'}))\" && node --test tests/api.test.cjs tests/control.test.cjs tests/telemetry.test.cjs tests/signal.test.cjs tests/webrtc.test.cjs tests/frames.test.cjs tests/record.test.cjs tests/utils.test.cjs tests/router.test.cjs tests/media-lab.test.mjs tests/session-lab.test.mjs"
   },
   "dependencies": {
     "react": "18.3.1",
