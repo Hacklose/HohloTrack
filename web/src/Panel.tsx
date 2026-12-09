@@ -14,7 +14,6 @@ import {
   downloadFile,
   endSession,
   signalUrl,
-  type DeviceDiagnostic,
   type Diagnostics,
 } from './api';
 import { Channel } from './channel';
@@ -65,127 +64,11 @@ import type {
 import { activeSessionsByMode, formatBytes, isObject, kindLabel } from './utils';
 import { MODES, NAV } from './config';
 import { parseRoute } from './router';
-
-const Brand = () => (
-  <a href="#/dashboard" className="brand">
-    <span className="brandmark">H</span>
-    <span>HohloTrack</span>
-  </a>
-);
-
-function Heading({ title, description, action }: { title: string; description: string; action?: ReactNode }) {
-  return (
-    <div className="heading">
-      <div>
-        <h1>{title}</h1>
-        <p>{description}</p>
-      </div>
-      {action}
-    </div>
-  );
-}
-
-function Metric({ label, value, detail }: { label: string; value: string; detail: string }) {
-  return (
-    <Card className="metric">
-      <small>{label}</small>
-      <strong>{value}</strong>
-      <small>{detail}</small>
-    </Card>
-  );
-}
-
-function Journal({ events, limit }: { events: unknown[]; limit?: number }) {
-  const lines = journalEntries(events);
-  const shown = limit ? lines.slice(0, limit) : lines;
-  if (shown.length === 0) return <p className="empty">Нет событий</p>;
-  return (
-    <div className="stack">
-      {shown.map((line, i) => (
-        <div className="event" key={i}>
-          <div>{line}</div>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function DeviceTable({ devices }: { devices: DeviceDiagnostic[] }) {
-  const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<'all' | 'online' | 'offline'>('all');
-  const rows = devices.filter((d) => {
-    const v = normalizeDevice(d);
-    if (filter === 'online' && !v.online) return false;
-    if (filter === 'offline' && v.online) return false;
-    return d.label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
-  });
-  return (
-    <section className="section">
-      <div className="row">
-        <h2>Устройства</h2>
-        <div className="toolbar">
-          <input
-            className="input"
-            aria-label="Поиск устройств"
-            placeholder="Поиск по названию…"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          <select
-            aria-label="Фильтр статуса"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value as 'all' | 'online' | 'offline')}
-          >
-            <option value="all">Статус: все</option>
-            <option value="online">В сети</option>
-            <option value="offline">Не в сети</option>
-          </select>
-        </div>
-      </div>
-      <div className="tablewrap">
-        <table>
-          <thead>
-            <tr>
-              {['Устройство', 'Статус', 'Сеть', 'Заряд', 'Действия'].map((s) => (
-                <th key={s}>{s}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((d) => {
-              const v = normalizeDevice(d);
-              return (
-                <tr key={d.id}>
-                  <td>
-                    <strong>{d.label}</strong>
-                  </td>
-                  <td>
-                    <span className={'status ' + (v.online ? 'online' : '')}>
-                      {v.online ? 'В сети' : 'Не в сети'}
-                    </span>
-                  </td>
-                  <td>{v.networkLabel}</td>
-                  <td>{v.batteryLabel}</td>
-                  <td>
-                    <a className="link" href={'#/devices/' + d.id}>
-                      Открыть <ArrowRight size={14} />
-                    </a>
-                  </td>
-                </tr>
-              );
-            })}
-            {rows.length === 0 && (
-              <tr>
-                <td colSpan={5} className="empty">Устройства не найдены</td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-        <div className="tablefoot">Показано {rows.length} из {devices.length}</div>
-      </div>
-    </section>
-  );
-}
+import { Brand } from './components/Brand';
+import { Heading } from './components/Heading';
+import { Metric } from './components/Metric';
+import { Journal } from './components/Journal';
+import { DeviceTable } from './components/DeviceTable';
 
 function MediaTile({ title, active, children }: { title: string; active: boolean; children?: ReactNode }) {
   const hasMedia = children != null && children !== false;
