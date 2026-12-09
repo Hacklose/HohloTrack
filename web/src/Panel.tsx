@@ -60,7 +60,6 @@ import type {
 } from './types';
 import { activeSessionsByMode, formatBytes, isObject, kindLabel } from './utils';
 import { MODES, NAV } from './config';
-import { parseRoute } from './router';
 import { Brand } from './components/Brand';
 import { Heading } from './components/Heading';
 import { Metric } from './components/Metric';
@@ -71,6 +70,7 @@ import { LiveVideo } from './components/media/LiveVideo';
 import { LiveAudio } from './components/media/LiveAudio';
 import { ControlOverlay } from './components/media/ControlOverlay';
 import { ModeReceiver } from './components/media/ModeReceiver';
+import { useAppSettings } from './hooks/useAppSettings';
 
 export function Panel({ baseUrl, token, onLogout }: PanelProps) {
   const [data, setData] = useState<Diagnostics | null>(null);
@@ -94,18 +94,7 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
   const [calls, setCalls] = useState<CallRow[]>([]);
   const [history, setHistory] = useState<HistoryRow[]>([]);
   const [recordings, setRecordings] = useState<Map<string, Recording>>(new Map());
-  const [hash, setHash] = useState(() => location.hash);
-  const [collapsed, setCollapsed] = useState(false);
-  const [menu, setMenu] = useState(false);
-  const [theme, setTheme] = useState<'dark' | 'light'>(
-    () => (localStorage.getItem('companion.theme') as 'dark' | 'light') || 'dark',
-  );
-  const [density, setDensity] = useState<'comfortable' | 'compact'>(
-    () => (localStorage.getItem('companion.density') as 'comfortable' | 'compact') || 'comfortable',
-  );
-  const [modal, setModal] = useState<'command' | 'help' | null>(null);
-  const [commandQuery, setCommandQuery] = useState('');
-  const [confirmReconnect, setConfirmReconnect] = useState(false);
+  const settings = useAppSettings();
 
   const receiversRef = useRef(new Map<string, Receiver>());
   const channelRef = useRef<Channel | null>(null);
@@ -121,38 +110,6 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
   const smsSeqRef = useRef(0);
   const prevHasActiveSessionRef = useRef(false);
 
-  const route = parseRoute(hash);
-
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    localStorage.setItem('companion.theme', theme);
-  }, [theme]);
-
-  useEffect(() => {
-    localStorage.setItem('companion.density', density);
-  }, [density]);
-
-  useEffect(() => {
-    const onHash = () => {
-      setHash(location.hash);
-      setMenu(false);
-      window.scrollTo(0, 0);
-    };
-    window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
-  }, []);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setCommandQuery('');
-        setModal('command');
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
 
   useEffect(() => {
     let active = true;
@@ -198,7 +155,7 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
 
   const devices = data?.devices ?? [];
   const events = data?.events ?? [];
-  const selected = route.id ? devices.find((d) => d.id === route.id) ?? devices[0] : devices[0];
+  const selected = settings.route.id ? devices.find((d) => d.id === settings.route.id) ?? devices[0] : devices[0];
   const selectedView = selected ? normalizeDevice(selected) : null;
   const activeSessions = activeSessionsByMode(devices);
   const screenSession = activeSessions.get('screen');
@@ -455,14 +412,6 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
 
   function changeDevice(id: string) {
     location.hash = '/devices/' + id;
-  }
-
-  function changeTheme(value: string) {
-    setTheme(value === 'light' ? 'light' : 'dark');
-  }
-
-  function changeDensity(value: string) {
-    setDensity(value === 'compact' ? 'compact' : 'comfortable');
   }
 
   const devicePage = selected ? (
@@ -775,9 +724,9 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
       </Card>
     );
   } else {
-    switch (route.page) {
+    switch (settings.route.page) {
       case 'devices': {
-        if (route.id) {
+        if (settings.route.id) {
           content = devicePage;
         } else {
           content = (
@@ -816,14 +765,14 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
                 <h2>Внешний вид</h2>
                 <label>
                   Тема
-                  <select value={theme} onChange={(e) => changeTheme(e.target.value)}>
+                  <select value={settings.theme} onChange={(e) => settings.changeTheme(e.target.value)}>
                     <option value="dark">Тёмная MONO</option>
                     <option value="light">Светлая</option>
                   </select>
                 </label>
                 <label>
                   Плотность таблиц
-                  <select value={density} onChange={(e) => changeDensity(e.target.value)}>
+                  <select value={settings.density} onChange={(e) => settings.changeDensity(e.target.value)}>
                     <option value="comfortable">Обычная</option>
                     <option value="compact">Компактная</option>
                   </select>
@@ -854,14 +803,14 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
               <Card className="stack">
                 <h2>Подключить другое устройство</h2>
                 <p>Сопряжение однократное: новый код заменит текущую пару, а текущий сеанс будет завершён.</p>
-                {confirmReconnect ? (
+                {settings.confirmReconnect ? (
                   <div className="tile-btnrow">
                     <Button variant="danger" onClick={onLogout}>Подтвердить и переподключиться</Button>
-                    <Button onClick={() => setConfirmReconnect(false)}>Отмена</Button>
+                    <Button onClick={() => settings.setConfirmReconnect(false)}>Отмена</Button>
                   </div>
                 ) : (
                   <div>
-                    <Button variant="default" onClick={() => setConfirmReconnect(true)}>Подключить другое устройство</Button>
+                    <Button variant="default" onClick={() => settings.setConfirmReconnect(true)}>Подключить другое устройство</Button>
                   </div>
                 )}
               </Card>
@@ -911,9 +860,9 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
       <div
         className={
           'shell'
-          + (collapsed ? ' collapsed' : '')
-          + (menu ? ' menu-open' : '')
-          + (density === 'compact' ? ' compact' : '')
+          + (settings.collapsed ? ' collapsed' : '')
+          + (settings.menu ? ' menu-open' : '')
+          + (settings.density === 'compact' ? ' compact' : '')
         }
       >
         <aside className="sidebar">
@@ -924,17 +873,17 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
               <a
                 key={id}
                 href={'#/' + id}
-                className={id === route.page ? 'active' : ''}
-                aria-current={id === route.page ? 'page' : undefined}
+                className={id === settings.route.page ? 'active' : ''}
+                aria-current={id === settings.route.page ? 'page' : undefined}
                 title={label}
               >
                 <Icon size={16} />
                 <span>{label}</span>
               </a>
             ))}
-            <Button variant="ghost" onClick={() => setCollapsed(!collapsed)} aria-label="Свернуть меню">
+            <Button variant="ghost" onClick={() => settings.setCollapsed(!settings.collapsed)} aria-label="Свернуть меню">
               <PanelLeftClose size={16} />
-              {!collapsed && <span>Свернуть</span>}
+              {!settings.collapsed && <span>Свернуть</span>}
             </Button>
           </nav>
           <div className="account">
@@ -945,18 +894,18 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
         <div className="main">
           <header className="topbar">
             <div className="row">
-              <Button className="mobile-toggle" variant="ghost" aria-label="Открыть меню" onClick={() => setMenu(!menu)}>
+              <Button className="mobile-toggle" variant="ghost" aria-label="Открыть меню" onClick={() => settings.setMenu(!settings.menu)}>
                 <Menu size={16} />
               </Button>
               <span className="crumb">
-                Рабочее пространство / {NAV.find((n) => n[0] === route.page)?.[1] || 'Обзор'}
+                Рабочее пространство / {NAV.find((n) => n[0] === settings.route.page)?.[1] || 'Обзор'}
               </span>
             </div>
             <div className="top-actions">
-              <Button variant="ghost" onClick={() => { setCommandQuery(''); setModal('command'); }}>
+              <Button variant="ghost" onClick={() => { settings.setCommandQuery(''); settings.setModal('command'); }}>
                 <Search size={16} /> Поиск <span className="kbd">Ctrl K</span>
               </Button>
-              <Button variant="ghost" className="help" onClick={() => setModal('help')}>
+              <Button variant="ghost" className="help" onClick={() => settings.setModal('help')}>
                 <HelpCircle size={16} /> Помощь
               </Button>
               <Button variant="ghost" onClick={onLogout}>
@@ -987,26 +936,26 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
         </div>
       )}
 
-      {modal !== null && (
-        <div className="modal-backdrop" onClick={() => setModal(null)}>
+      {settings.modal !== null && (
+        <div className="modal-backdrop" onClick={() => settings.setModal(null)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <div className="row">
-              <h3>{modal === 'command' ? 'Быстрый переход' : 'О приложении'}</h3>
-              <Button variant="ghost" onClick={() => setModal(null)}>Закрыть</Button>
+              <h3>{settings.modal === 'command' ? 'Быстрый переход' : 'О приложении'}</h3>
+              <Button variant="ghost" onClick={() => settings.setModal(null)}>Закрыть</Button>
             </div>
-            {modal === 'command' ? (
+            {settings.modal === 'command' ? (
               <>
                 <input
                   autoFocus
                   className="input"
                   style={{ marginTop: 12, width: '100%' }}
                   aria-label="Найти раздел"
-                  value={commandQuery}
-                  onChange={(e) => setCommandQuery(e.target.value)}
+                  value={settings.commandQuery}
+                  onChange={(e) => settings.setCommandQuery(e.target.value)}
                 />
                 <div className="command-list">
-                  {NAV.filter((n) => n[1].toLowerCase().includes(commandQuery.toLowerCase())).map(([id, label, Icon]) => (
-                    <a key={id} href={'#/' + id} onClick={() => setModal(null)}>
+                  {NAV.filter((n) => n[1].toLowerCase().includes(settings.commandQuery.toLowerCase())).map(([id, label, Icon]) => (
+                    <a key={id} href={'#/' + id} onClick={() => settings.setModal(null)}>
                       <Icon size={16} /> {label}
                     </a>
                   ))}
