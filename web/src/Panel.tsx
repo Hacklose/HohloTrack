@@ -10,10 +10,8 @@ import {
 import {
   channelUrl,
   createSession,
-  diagnostics,
   downloadFile,
   endSession,
-  type Diagnostics,
 } from './api';
 import { Channel } from './channel';
 import {
@@ -71,13 +69,18 @@ import { LiveAudio } from './components/media/LiveAudio';
 import { ControlOverlay } from './components/media/ControlOverlay';
 import { ModeReceiver } from './components/media/ModeReceiver';
 import { useAppSettings } from './hooks/useAppSettings';
+import { useDiagnostics } from './hooks/useDiagnostics';
 
 export function Panel({ baseUrl, token, onLogout }: PanelProps) {
-  const [data, setData] = useState<Diagnostics | null>(null);
-  const [failed, setFailed] = useState(false);
   const [textLog, setTextLog] = useState<TextEntry[]>([]);
   const [textEvents, setTextEvents] = useState<TextEntry[]>([]);
   const [closedReason, setClosedReason] = useState<string | null>(null);
+  const resetDeviceLogs = useCallback(() => {
+    setTextLog([]);
+    setTextEvents([]);
+    setClosedReason(null);
+  }, []);
+  const { data, failed } = useDiagnostics(baseUrl, token, onLogout, resetDeviceLogs);
   const [notifyLog, setNotifyLog] = useState<NotifyEntry[]>([]);
   const [shot, setShot] = useState<string | null>(null);
   const [liveFrame, setLiveFrame] = useState<string | null>(null);
@@ -108,50 +111,7 @@ export function Panel({ baseUrl, token, onLogout }: PanelProps) {
   const clipSeqRef = useRef(0);
   const locSeqRef = useRef(0);
   const smsSeqRef = useRef(0);
-  const prevHasActiveSessionRef = useRef(false);
 
-
-  useEffect(() => {
-    let active = true;
-    let inflight = false;
-    let timer: number | null = null;
-
-    async function poll() {
-      if (inflight) return;
-      inflight = true;
-      try {
-        const r = await diagnostics(baseUrl, token);
-        if (!active) return;
-        if (r.status === 'unauthorized') {
-          onLogout();
-          return;
-        }
-        if (r.status === 'error') {
-          setFailed(true);
-        } else {
-          const nextHasActive = activeSessionsByMode(r.data.devices).size > 0;
-          if (prevHasActiveSessionRef.current && !nextHasActive) {
-            setTextLog([]);
-            setTextEvents([]);
-            setClosedReason(null);
-          }
-          prevHasActiveSessionRef.current = nextHasActive;
-          setData(r.data);
-          setFailed(false);
-        }
-      } finally {
-        inflight = false;
-      }
-      if (active) {
-        timer = window.setTimeout(() => { void poll(); }, 5000);
-      }
-    }
-    void poll();
-    return () => {
-      active = false;
-      if (timer !== null) window.clearTimeout(timer);
-    };
-  }, [baseUrl, token]);
 
   const devices = data?.devices ?? [];
   const events = data?.events ?? [];
