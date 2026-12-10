@@ -76,6 +76,7 @@ export function DevicePage({
     notifyLog,
     clipLog,
     locLog,
+    locUnchanged,
     liveFrame,
     autoCapturing,
     files,
@@ -96,6 +97,7 @@ export function DevicePage({
     requestFile,
     startMode,
     handleEnd,
+    stopMode,
   } = session;
 
   const online = selectedView?.online ?? false;
@@ -140,63 +142,46 @@ export function DevicePage({
       {banner && <div className={`state-banner ${banner.cls}`}>{banner.text}</div>}
 
       <div className="live-row">
-        <MediaTile title="Экран" active={screenSession != null}>
-          {screenSession != null && (
-            <ModeReceiver
-              key="screen"
-              mode="screen"
-              sessionId={screenSession.id}
-              baseUrl={baseUrl}
-              token={token}
-              register={register}
-              unregister={unregister}
-              onText={onText}
-              onClosed={onClosed}
-              render={(stream) => (
-                <div className="mediabox">
-                  <LiveVideo stream={stream} />
-                  <ControlOverlay
-                    screenW={selectedView?.screenW ?? 1080}
-                    screenH={selectedView?.screenH ?? 2400}
-                    onPoint={(x, y) => sendFrame(clickJson(x, y))}
-                    onScroll={(dir, x, y) => sendFrame(scrollJson(x, y, dir))}
-                  />
-                  <Button onClick={requestScreenshot}>Скриншот</Button>
-                </div>
-              )}
-            />
-          )}
-        </MediaTile>
+        <LiveScreenTile autoCapturing={autoCapturing} liveFrame={liveFrame} onToggle={toggleAutoCapture} />
         <MediaTile title="Камера" active={cameraSession != null}>
           {cameraSession != null && (
-            <ModeReceiver
-              key="camera"
-              mode="camera"
-              sessionId={cameraSession.id}
-              baseUrl={baseUrl}
-              token={token}
-              register={register}
-              unregister={unregister}
-              onText={onText}
-              onClosed={onClosed}
-              render={(stream) => <LiveVideo stream={stream} />}
-            />
+            <>
+              <ModeReceiver
+                key="camera"
+                mode="camera"
+                sessionId={cameraSession.id}
+                baseUrl={baseUrl}
+                token={token}
+                register={register}
+                unregister={unregister}
+                onText={onText}
+                onClosed={onClosed}
+                render={(stream) => <LiveVideo stream={stream} />}
+              />
+              <div className="tile-btnrow">
+                <Button onClick={() => sendFrame('{"type":"switchCamera"}')}>Переключить камеру</Button>
+                <Button variant="danger" onClick={() => void stopMode(cameraSession.id)}>Остановить</Button>
+              </div>
+            </>
           )}
         </MediaTile>
         <MediaTile title="Микрофон" active={micSession != null}>
           {micSession != null && (
-            <ModeReceiver
-              key="mic"
-              mode="mic"
-              sessionId={micSession.id}
-              baseUrl={baseUrl}
-              token={token}
-              register={register}
-              unregister={unregister}
-              onText={onText}
-              onClosed={onClosed}
-              render={(stream) => <LiveAudio stream={stream} />}
-            />
+            <>
+              <ModeReceiver
+                key="mic"
+                mode="mic"
+                sessionId={micSession.id}
+                baseUrl={baseUrl}
+                token={token}
+                register={register}
+                unregister={unregister}
+                onText={onText}
+                onClosed={onClosed}
+                render={(stream) => <LiveAudio stream={stream} />}
+              />
+              <Button variant="danger" onClick={() => void stopMode(micSession.id)}>Остановить</Button>
+            </>
           )}
         </MediaTile>
       </div>
@@ -240,7 +225,7 @@ export function DevicePage({
       </Section>
 
       <Section title="Локация" sub="Координаты и свежесть" state={dataState(online, locLog.length > 0)}>
-        <LocationTile locLog={locLog} />
+        <LocationTile locLog={locLog} unchanged={locUnchanged} />
       </Section>
 
       <Section title="Уведомления" sub="Уведомления устройства" state={dataState(online, notifyLog.length > 0)}>
@@ -249,7 +234,36 @@ export function DevicePage({
 
       <Section title="Диагностика" sub="Состояние и телеметрия устройства" state={dataState(online, selectedView !== null)}>
         <TelemetryTile selectedView={selectedView} />
-        <LiveScreenTile autoCapturing={autoCapturing} liveFrame={liveFrame} onToggle={toggleAutoCapture} />
+        <MediaTile title="Экран" active={screenSession != null}>
+          {screenSession != null && (
+            <>
+              <ModeReceiver
+                key="screen"
+                mode="screen"
+                sessionId={screenSession.id}
+                baseUrl={baseUrl}
+                token={token}
+                register={register}
+                unregister={unregister}
+                onText={onText}
+                onClosed={onClosed}
+                render={(stream) => (
+                  <div className="mediabox">
+                    <LiveVideo stream={stream} />
+                    <ControlOverlay
+                      screenW={selectedView?.screenW ?? 1080}
+                      screenH={selectedView?.screenH ?? 2400}
+                      onPoint={(x, y) => sendFrame(clickJson(x, y))}
+                      onScroll={(dir, x, y) => sendFrame(scrollJson(x, y, dir))}
+                    />
+                    <Button onClick={requestScreenshot}>Скриншот</Button>
+                  </div>
+                )}
+              />
+              <Button variant="danger" onClick={() => void stopMode(screenSession.id)}>Остановить</Button>
+            </>
+          )}
+        </MediaTile>
       </Section>
 
       <Section title="История" sub="Хронология сеансов и событий" state={dataState(online, events.length > 0)}>

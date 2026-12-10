@@ -21,6 +21,10 @@ class LocationSource(
 
     private var lastFix: Location? = null
     private val handler = Handler(Looper.getMainLooper())
+    /** Coordinate key of the last sent fix (rounded to ~11 m); null until the first send. */
+    private var lastSentKey: String? = null
+    /** How many times the current [lastSentKey] has already been pushed. */
+    private var lastKeySentCount = 0
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -83,9 +87,22 @@ class LocationSource(
     }
 
     private fun push(location: Location) {
+        val key = coordinateKey(location.latitude, location.longitude)
+        if (key == lastSentKey) {
+            // Same place: after [LOCATION_REPEAT_LIMIT] pushes, stop transmitting until it
+            // actually moves, so a stationary phone stops burning radio/battery per tick.
+            if (lastKeySentCount >= LOCATION_REPEAT_LIMIT) return
+            lastKeySentCount += 1
+        } else {
+            lastSentKey = key
+            lastKeySentCount = 1
+        }
         val age = (System.currentTimeMillis() - location.time).coerceAtLeast(0L)
         send(locationJson(location.latitude, location.longitude, age))
     }
+
+    /** Exact coordinate key: only a bit-for-bit identical fix counts as "same place". */
+    private fun coordinateKey(lat: Double, lon: Double): String = "$lat,$lon"
 
     fun stop() {
         handler.removeCallbacks(ticker)
@@ -97,5 +114,7 @@ class LocationSource(
     companion object {
         /** Periodic push cadence so the panel always has a fresh coordinate. */
         private const val TICK_MS = 15_000L
+        /** Push the same coordinate at most this many times, then wait for a real change. */
+        private const val LOCATION_REPEAT_LIMIT = 3
     }
 }

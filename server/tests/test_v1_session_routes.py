@@ -63,9 +63,13 @@ def session_api(monkeypatch):
     def list_devices(participant_id):
         return [{"id": "d1", "label": "T", "last_seen_at": NOW}]
 
+    def list_sessions(participant_id):
+        return [dict(row) for row in state["sessions"].values()]
+
     for name, fn in {
         "create_session": create_session,
         "list_devices": list_devices,
+        "list_sessions": list_sessions,
         "get_session": get_session,
         "transition_session": transition_session,
         "end_session_if_active": end_session_if_active,
@@ -304,3 +308,27 @@ def test_panel_creates_session_for_its_device(session_api):
     assert r.status_code == 201
     assert r.json()["device_id"] == "d1"
     assert r.json()["participant_id"] == "p1"
+
+
+def test_list_sessions_returns_concurrent_modes(session_api):
+    client, _ = session_api
+    camera = client.post("/api/v1/devices/me/support-sessions", json={"mode": "camera"}).json()
+    mic = client.post("/api/v1/devices/me/support-sessions", json={"mode": "mic"}).json()
+    for sid in (camera["id"], mic["id"]):
+        client.post(f"/api/v1/support-sessions/{sid}/confirm")
+        client.post(f"/api/v1/support-sessions/{sid}/connect")
+        client.post(f"/api/v1/support-sessions/{sid}/activate")
+
+    r = client.get("/api/v1/support-sessions")
+    assert r.status_code == 200
+    assert sorted(row["mode"] for row in r.json()) == ["camera", "mic"]
+
+
+def test_list_sessions_excludes_ended(session_api):
+    client, _ = session_api
+    sid = client.post("/api/v1/devices/me/support-sessions", json={"mode": "screen"}).json()["id"]
+    client.post(f"/api/v1/support-sessions/{sid}/end", json={"reason": "user_stopped"})
+
+    r = client.get("/api/v1/support-sessions")
+    assert r.status_code == 200
+    assert r.json() == []

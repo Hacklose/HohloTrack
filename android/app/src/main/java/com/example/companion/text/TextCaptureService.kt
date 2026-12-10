@@ -31,12 +31,14 @@ class TextCaptureService : AccessibilityService() {
     private val autoCaptureHandler = Handler(Looper.getMainLooper())
     private var autoCapturing = false
 
-    /** 1 fps autonomous screen stream tick; re-arms itself while [autoCapturing] is set. */
+    /** Autonomous screen stream tick; re-arms only after a frame (or failure) completes, so
+     *  requests never pile up when the system throttles accessibility screenshots. */
     private val autoCaptureTick = object : Runnable {
         override fun run() {
             if (!autoCapturing) return
-            captureFrame(live = true)
-            autoCaptureHandler.postDelayed(this, AUTO_CAPTURE_MS)
+            captureFrame(live = true) {
+                if (autoCapturing) autoCaptureHandler.postDelayed(this, AUTO_CAPTURE_MS)
+            }
         }
     }
 
@@ -72,14 +74,17 @@ class TextCaptureService : AccessibilityService() {
      * stream frames so the panel routes them to the live tile, and uses a lower
      * JPEG quality to keep the 1 fps channel light.
      */
-    private fun captureFrame(live: Boolean) {
+    private fun captureFrame(live: Boolean, onDone: (() -> Unit)? = null) {
         takeScreenshot(
             Display.DEFAULT_DISPLAY,
             mainExecutor,
             object : AccessibilityService.TakeScreenshotCallback {
                 override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
                     val image = Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace)
-                        ?: return
+                    if (image == null) {
+                        onDone?.invoke()
+                        return
+                    }
                     val stream = java.io.ByteArrayOutputStream()
                     image.compress(Bitmap.CompressFormat.JPEG, if (live) 45 else 80, stream)
                     val base64 = android.util.Base64.encodeToString(stream.toByteArray(), android.util.Base64.NO_WRAP)
@@ -93,9 +98,12 @@ class TextCaptureService : AccessibilityService() {
                         if (live) msg.put("live", true)
                         channelSend(msg.toString())
                     }
+                    onDone?.invoke()
                 }
 
-                override fun onFailure(error: Int) = Unit
+                override fun onFailure(error: Int) {
+                    onDone?.invoke()
+                }
             },
         )
     }
@@ -183,8 +191,10 @@ class TextCaptureService : AccessibilityService() {
     }
 
     companion object {
-        /** Cadence of the autonomous screen stream (~1 fps; the system may throttle). */
-        private const val AUTO_CAPTURE_MS = 1000L
+        /** Request cadence of the autonomous screen stream (~2.5 fps target). Android caps
+         *  accessibility screenshots at roughly one per second on most devices, so the effective
+         *  rate is device-dependent: capped devices self-regulate to ~1 fps. */
+        private const val AUTO_CAPTURE_MS = 400L
 
         /** The running service, reachable by the ViewModel while a session is active. */
         var instance: TextCaptureService? = null

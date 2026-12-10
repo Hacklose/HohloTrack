@@ -35,7 +35,15 @@ export class Receiver {
 
     ws.onopen = () => {
       if (this.closed) return;
-      const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+      const pc = new RTCPeerConnection({
+        iceServers: [
+          { urls: 'stun:stun.l.google.com:19302' },
+          // TURN relay on the same host as the panel/backend — media keeps flowing when the
+          // direct peer-to-peer path is blocked (VPN / NAT). The host is derived from the
+          // page origin, so it adapts to however the panel is reached.
+          { urls: `turn:${window.location.hostname}:3478`, username: 'hohlotrack', credential: 'turnpass' },
+        ],
+      });
       this.pc = pc;
       pc.ontrack = (ev) => {
         if (this.closed) return;

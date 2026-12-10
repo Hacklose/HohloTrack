@@ -18,7 +18,6 @@ import org.webrtc.PeerConnectionFactory
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import org.webrtc.SurfaceTextureHelper
-import org.webrtc.VideoCapturer
 import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
 import java.util.concurrent.CopyOnWriteArrayList
@@ -34,10 +33,11 @@ class CameraPeer(
     private val factory: PeerConnectionFactory,
     private val sendSignal: (String) -> Unit,
     private val onStopped: (String) -> Unit,
+    private val turnHost: String? = null,
 ) {
     private var source: VideoSource? = null
     private var track: VideoTrack? = null
-    private var capturer: VideoCapturer? = null
+    private var capturer: CameraVideoCapturer? = null
     private var surface: SurfaceTextureHelper? = null
     private var pc: PeerConnection? = null
     @Volatile private var stopped = false
@@ -105,7 +105,7 @@ class CameraPeer(
             source = src
             track = trk
 
-            val peer = factory.createPeerConnection(peerConnectionConfig(), observer)
+            val peer = factory.createPeerConnection(peerConnectionConfig(turnHost), observer)
                 ?: throw IllegalStateException("createPeerConnection returned null")
             pc = peer
             peer.addTrack(trk, listOf(STREAM_ID))
@@ -190,6 +190,22 @@ class CameraPeer(
         }
     }
 
+    /** Switch between front and back cameras on the active capturer (no renegotiation). */
+    fun switchCamera() {
+        if (capturer == null) {
+            android.util.Log.w(TAG, "switchCamera: no capturer (camera peer not started)")
+            return
+        }
+        capturer?.switchCamera(object : CameraVideoCapturer.CameraSwitchHandler {
+            override fun onCameraSwitchDone(isFrontCamera: Boolean) {
+                android.util.Log.i(TAG, "camera switched; front=$isFrontCamera")
+            }
+            override fun onCameraSwitchError(errorDescription: String) {
+                android.util.Log.e(TAG, "camera switch error: $errorDescription")
+            }
+        })
+    }
+
     fun stop(reason: String) {
         if (stopped) return
         stopped = true
@@ -211,6 +227,7 @@ class CameraPeer(
     }
 
     companion object {
+        private const val TAG = "CameraPeer"
         private const val RE_OFFER_MS = 1000L
         private const val TRACK_ID = "camera"
         private const val STREAM_ID = "camera-stream"

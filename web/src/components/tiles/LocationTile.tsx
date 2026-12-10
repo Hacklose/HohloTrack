@@ -1,7 +1,7 @@
 import { Card } from '../ui/card';
 import type { LocEntry } from '../../types';
 
-export function LocationTile({ locLog }: { locLog: LocEntry[] }) {
+export function LocationTile({ locLog, unchanged }: { locLog: LocEntry[]; unchanged: boolean }) {
   return (
     <Card className="tile">
       <h3>Локация</h3>
@@ -15,6 +15,9 @@ export function LocationTile({ locLog }: { locLog: LocEntry[] }) {
             </li>
           ))}
         </ul>
+      )}
+      {unchanged && (
+        <p className="placeholder">геолокация не меняется, жду когда будут изменения</p>
       )}
     </Card>
   );

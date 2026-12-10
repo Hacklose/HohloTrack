@@ -38,6 +38,14 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+@router.get("/support-sessions", response_model=list[SessionResponse])
+def list_sessions(token: dict = Depends(auth.require_web)) -> list[dict]:
+    """All non-ended support sessions for the panel's participant (camera+mic run
+    concurrently, so the panel needs every live session, not just the first)."""
+    rows = storage.list_sessions(token["participant_id"])
+    return [row for row in rows if row["state"] != "ended"]
+
+
 @router.post("/devices/me/support-sessions", status_code=201, response_model=SessionResponse)
 async def create_session(req: CreateSessionRequest, token: dict = Depends(auth.require_token)) -> SessionResponse:
     if req.mode not in sessions.MODES:

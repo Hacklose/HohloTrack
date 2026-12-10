@@ -13,6 +13,7 @@ import com.example.companion.media.ProjectionHolder
 import com.example.companion.media.ScreenPeer
 import com.example.companion.media.SessionService
 import com.example.companion.media.sessionModes
+import com.example.companion.media.turnHostFromServerUrl
 import com.example.companion.net.ApiClient
 import com.example.companion.net.ApiResult
 import com.example.companion.net.ChannelClient
@@ -56,7 +57,7 @@ import org.webrtc.DefaultVideoEncoderFactory
 import org.webrtc.EglBase
 import org.webrtc.PeerConnectionFactory
 import java.time.Duration
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.ConcurrentHashMap
 
 private const val NON_LAN_HTTP_ERROR =
     "Сервер должен находиться в локальной сети (LAN): незащищённый HTTP разрешён только к локальным адресам"
@@ -108,7 +109,6 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         .build()
     private val apiClient = ApiClient(httpClient)
     private val collector = SnapshotCollector(AndroidStatusSource(application))
-    private val signalingClient = SignalingClient()
     private val channelClient = ChannelClient()
     /** Longer timeouts for streaming a file's bytes to the server (photos/videos can be large). */
     private val fileClient: OkHttpClient = OkHttpClient.Builder()
@@ -149,11 +149,21 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
     }
     private val peerFactory: PeerConnectionFactory by peerFactoryLazy
 
-    private var peerHandleSignal: ((String) -> Unit)? = null
-    private var peerStop: ((String) -> Unit)? = null
+    /** One live session (screen/camera/mic/control) keyed by its session id. */
+    private class SessionPeer(
+        val id: String,
+        val mode: String,
+        val signaling: SignalingClient,
+        var handleSignal: ((String) -> Unit)? = null,
+        var stop: ((String) -> Unit)? = null,
+        var switchCamera: (() -> Unit)? = null,
+    )
 
-    /** Bumped on every endSession so an in-flight beginSession coroutine can detect teardown. */
-    private val sessionEpoch = AtomicInteger(0)
+    private val activePeers = ConcurrentHashMap<String, SessionPeer>()
+    /** id -> mode, populated as soon as the id is known, so teardown can release the right mode. */
+    private val sessionModeById = ConcurrentHashMap<String, String>()
+    /** Modes currently active or starting; also the per-mode single-session guard. */
+    private val busyModes = ConcurrentHashMap.newKeySet<String>()
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val coroutineExceptionHandler = CoroutineExceptionHandler { _, throwable ->
@@ -328,13 +338,13 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         // Server-initiated teardown (panel ended the session): clear the local session
         // so the device does not stay "active" and block the next session.
         parseSessionEnded(text)?.let { endedId ->
-            if (_state.value.activeSession?.id == endedId) endSession("participant_left")
+            endSession("participant_left", endedId)
             return
         }
         val joined = parseChannelSession(text)
         if (joined != null) {
             val (id, mode) = joined
-            if (_state.value.activeSession == null) joinSession(id, mode)
+            joinSession(id, mode)
             when (mode) {
                 "files" -> FilesSource(getApplication()).snapshot { channelClient.send(it) }
                 "history" -> HistorySource().snapshot { channelClient.send(it) }
@@ -358,6 +368,7 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
             describeControl(text) != null -> TextCaptureService.instance?.onControl(text)
             screenshotLiveFlag(text) != null -> TextCaptureService.instance?.setAutoCapture(screenshotLiveFlag(text) == true)
             isScreenshotRequest(text) -> TextCaptureService.instance?.captureScreenshot()
+            isSwitchCameraRequest(text) -> switchCamera()
             else -> onSignal(text)
         }
     }
@@ -377,7 +388,7 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     /** Control mode has no media peer: frames execute on the accessibility spine. */
-    private fun startControlPeer(onError: (String) -> Unit) = Unit
+    private fun startControlPeer(sessionId: String, onError: (String) -> Unit, signaling: SignalingClient) = Unit
 
     /** Start a screen session from the MediaProjection permission result (Task 4 wiring). */
     fun startScreen(projectionResultCode: Int, projectionData: Intent) {
@@ -391,36 +402,43 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         beginSession(pendingId ?: "", "screen", ::startScreenPeer)
     }
 
-    private fun startScreenPeer(onError: (String) -> Unit) {
+    private fun startScreenPeer(sessionId: String, onError: (String) -> Unit, signaling: SignalingClient) {
+        val handle = activePeers[sessionId] ?: return
         val peer = ScreenPeer(
             getApplication(), eglBase, peerFactory,
-            sendSignal = { signalingClient.send(it) },
-            onStopped = { endSession(it) },
+            sendSignal = { signaling.send(it) },
+            onStopped = { endSession(it, sessionId) },
+            turnHost = turnHostFromServerUrl(stored?.serverUrl),
         )
-        peerHandleSignal = peer::handleSignal
-        peerStop = peer::stop
+        handle.handleSignal = peer::handleSignal
+        handle.stop = peer::stop
         peer.start(onError)
     }
 
-    private fun startCameraPeer(onError: (String) -> Unit) {
+    private fun startCameraPeer(sessionId: String, onError: (String) -> Unit, signaling: SignalingClient) {
+        val handle = activePeers[sessionId] ?: return
         val peer = CameraPeer(
             getApplication(), eglBase, peerFactory,
-            sendSignal = { signalingClient.send(it) },
-            onStopped = { endSession(it) },
+            sendSignal = { signaling.send(it) },
+            onStopped = { endSession(it, sessionId) },
+            turnHost = turnHostFromServerUrl(stored?.serverUrl),
         )
-        peerHandleSignal = peer::handleSignal
-        peerStop = peer::stop
+        handle.handleSignal = peer::handleSignal
+        handle.stop = peer::stop
+        handle.switchCamera = peer::switchCamera
         peer.start(onError)
     }
 
-    private fun startMicPeer(onError: (String) -> Unit) {
+    private fun startMicPeer(sessionId: String, onError: (String) -> Unit, signaling: SignalingClient) {
+        val handle = activePeers[sessionId] ?: return
         val peer = AudioPeer(
             peerFactory,
-            sendSignal = { signalingClient.send(it) },
-            onStopped = { endSession(it) },
+            sendSignal = { signaling.send(it) },
+            onStopped = { endSession(it, sessionId) },
+            turnHost = turnHostFromServerUrl(stored?.serverUrl),
         )
-        peerHandleSignal = peer::handleSignal
-        peerStop = peer::stop
+        handle.handleSignal = peer::handleSignal
+        handle.stop = peer::stop
         peer.start(onError)
     }
 
@@ -430,13 +448,28 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
     /** Start a microphone session. */
     fun startMic() = beginSession("", "mic", ::startMicPeer)
 
-    /** Forward an inbound signal message to the active peer. */
+    /** Forward an inbound signal message to every active peer (channel fallback). */
     fun onSignal(text: String) {
-        peerHandleSignal?.invoke(text)
+        for (peer in activePeers.values) peer.handleSignal?.invoke(text)
     }
 
     private fun isScreenshotRequest(text: String): Boolean =
         runCatching { org.json.JSONObject(text).optString("type") }.getOrNull() == "screenshot"
+
+    /** @return true for a `{"type":"switchCamera"}` request. */
+    private fun isSwitchCameraRequest(text: String): Boolean =
+        runCatching { org.json.JSONObject(text).optString("type") }.getOrNull() == "switchCamera"
+
+    /** Flip the active camera session between front and back. */
+    private fun switchCamera() {
+        val camera = activePeers.values.firstOrNull { it.mode == "camera" }
+        if (camera == null) {
+            android.util.Log.w("CompanionViewModel", "switchCamera: no active camera peer")
+            return
+        }
+        android.util.Log.i("CompanionViewModel", "switchCamera: routing to camera session ${camera.id}")
+        camera.switchCamera?.invoke()
+    }
 
     /** @return the MediaStore id for a `{"type":"fileGet","id":…}` request, null otherwise. */
     private fun parseFileGet(text: String): String? {
@@ -459,20 +492,27 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         return if (o.has("live")) o.optBoolean("live") else null
     }
 
-    /** End the active session, cleaning up the peer, signaling, server session and foreground service. */
-    fun endSession(reason: String = "user_stopped") {
-        val s = _state.value
-        val session = s.activeSession
+    /** End one session (or all, when [sessionId] is null), cleaning up peer, signaling,
+     *  server session and foreground service. */
+    fun endSession(reason: String = "user_stopped", sessionId: String? = null) {
+        if (sessionId != null) {
+            endOne(reason, sessionId)
+        } else {
+            busyModes.clear()
+            for (id in activePeers.keys.toList()) endOne(reason, id)
+            sessionModeById.clear()
+        }
+    }
+
+    private fun endOne(reason: String, id: String) {
+        val peer = activePeers.remove(id)
+        val mode = sessionModeById.remove(id)
+        if (mode != null) busyModes.remove(mode)
+
+        val stopPeer = peer?.stop
+        val signaling = peer?.signaling
         val token = stored?.deviceToken
-
-        // Invalidate any in-flight beginSession coroutine, then clear early so a late
-        // signaling onClose/onFailure callback cannot re-enter. Thread-safe; keep synchronous.
-        sessionEpoch.incrementAndGet()
-        _state.value = _state.value.copy(activeSession = null)
-
-        val stopPeer = peerStop
-        peerStop = null
-        peerHandleSignal = null
+        val serverUrl = stored?.serverUrl
 
         // Peer disposal is thread-affine; endSession may be called from OkHttp/libwebrtc
         // background threads. Marshal to the main thread WITHOUT viewModelScope — that scope
@@ -480,11 +520,13 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         // thread so onCleared's teardown completes before eglBase.release()/peerFactory.dispose().
         fun teardown() {
             runCatching { stopPeer?.invoke(reason) }
-            runCatching { signalingClient.send(byeJson()) }
-            signalingClient.close()
-            SessionService.stop(getApplication())
-            TextCaptureService.instance?.sessionActive = false
-            TextCaptureService.instance?.dismissCaptureNotification()
+            runCatching { signaling?.send(byeJson()) }
+            signaling?.close()
+            updateSessionService()
+            if (activePeers.isEmpty()) {
+                TextCaptureService.instance?.sessionActive = false
+                TextCaptureService.instance?.dismissCaptureNotification()
+            }
             _state.value = _state.value.copy(log = _state.value.log + "session ended ($reason)")
         }
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -493,7 +535,9 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
             mainHandler.post { teardown() }
         }
 
-        if (session != null && token != null && session.id.isNotEmpty()) {
+        if (_state.value.activeSession?.id == id) refreshActiveSessionDisplay()
+
+        if (id.isNotEmpty() && token != null && serverUrl != null) {
             val serverReason = reason.takeIf { it in endReasons } ?: "system_stopped"
             // Best-effort one-shot teardown notification. It must NOT run on the ViewModel's
             // ioScope (cancelled by onCleared) or viewModelScope (cancelled before onCleared
@@ -503,7 +547,7 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
             // scope outlives the ViewModel for exactly this one call.
             CoroutineScope(SupervisorJob() + Dispatchers.IO + coroutineExceptionHandler).launch {
                 try {
-                    apiClient.endSession(s.serverUrl, token, session.id, serverReason)
+                    apiClient.endSession(serverUrl, token, id, serverReason)
                 } catch (_: Exception) {
                     // Best-effort teardown must never crash the app (e.g. when offline).
                 }
@@ -511,84 +555,136 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    /** Keep the single displayed [CompanionUiState.activeSession] consistent with live peers. */
+    private fun refreshActiveSessionDisplay() {
+        val next = activePeers.values.lastOrNull()
+        _state.value = _state.value.copy(
+            activeSession = next?.let { ActiveSession(it.id, it.mode, "active") },
+        )
+    }
+
+    /** Restart the typed foreground service with the union of active media modes. */
+    private fun updateSessionService() {
+        val modes = busyModes.filter { it in sessionModes() }.toSet()
+        if (modes.isEmpty()) SessionService.stop(getApplication())
+        else SessionService.start(getApplication(), modes)
+    }
+
     private fun beginSession(
         sessionId: String,
         mode: String,
-        startPeer: (onError: (String) -> Unit) -> Unit,
+        startPeer: (sessionId: String, onError: (String) -> Unit, signaling: SignalingClient) -> Unit,
     ) {
         val s = _state.value
         val token = stored?.deviceToken
-        if (s.activeSession != null) {
-            _state.value = s.copy(sessionError = "Сеанс уже активен")
+        if (!busyModes.add(mode)) {
+            _state.value = s.copy(sessionError = "Сеанс «$mode» уже активен")
             return
         }
         if (token == null) {
+            busyModes.remove(mode)
             _state.value = s.copy(sessionError = "Устройство не привязано")
             return
         }
+        // Register the id->mode mapping synchronously for a panel-created session, so an early
+        // teardown (server sessionEnded) can still release the mode before the coroutine runs.
+        if (sessionId.isNotEmpty()) sessionModeById[sessionId] = mode
 
-        // Synchronous in-flight marker so a second rapid start cannot pass the guard above.
-        val epoch = sessionEpoch.incrementAndGet()
         _state.value = _state.value.copy(activeSession = ActiveSession(sessionId, mode, "starting"))
 
         // Surface a fresh coordinate the moment a session starts (in addition to the
         // LocationSource 15s cadence), so the panel's location tile is immediately current.
         locationSource?.pushNow()
 
-        // Only media modes need a typed foreground service. "control" (text capture)
-        // rides the AccessibilityService, and starting SessionService with its 0 (NONE)
-        // type would throw InvalidForegroundServiceTypeException on Android 14+.
-        if (mode in sessionModes()) SessionService.start(getApplication(), mode)
+        // Media modes need a typed foreground service (combined when several run at once).
+        // "control" (text capture) rides the AccessibilityService, and starting SessionService
+        // with its 0 (NONE) type would throw InvalidForegroundServiceTypeException on Android 14+.
+        updateSessionService()
 
         viewModelScope.launch(coroutineExceptionHandler) {
-            val id = sessionId.ifEmpty {
+            val id: String = if (sessionId.isNotEmpty()) {
+                sessionId
+            } else {
+                // Device-initiated start: mint the session row first, then treat it like a join.
                 val created = withContext(Dispatchers.IO) { apiClient.createSession(s.serverUrl, token, mode) }
-                    .failSessionStep("session_create_failed") ?: return@launch
-                if (epoch != sessionEpoch.get()) return@launch
-                _state.value = _state.value.copy(activeSession = ActiveSession(created, mode, "creating"))
-                created
+                when (created) {
+                    is ApiResult.Success -> {
+                        val c = created.value
+                        if (mode !in busyModes) return@launch
+                        sessionModeById[c] = mode
+                        _state.value = _state.value.copy(activeSession = ActiveSession(c, mode, "creating"))
+                        c
+                    }
+                    is ApiResult.AuthError -> {
+                        endSession("revoked")
+                        onAuthError()
+                        return@launch
+                    }
+                    is ApiResult.NetworkError -> {
+                        busyModes.remove(mode)
+                        updateSessionService()
+                        _state.value = _state.value.copy(sessionError = "Нет соединения с сервером")
+                        return@launch
+                    }
+                    is ApiResult.HttpError -> {
+                        busyModes.remove(mode)
+                        updateSessionService()
+                        _state.value = _state.value.copy(sessionError = "Ошибка сервера (HTTP ${created.code})")
+                        return@launch
+                    }
+                }
             }
+            if (mode !in busyModes) return@launch
 
             val confirmed = withContext(Dispatchers.IO) { apiClient.confirm(s.serverUrl, token, id) }
-            if (epoch != sessionEpoch.get()) return@launch
-            confirmed.failSessionStep("session_confirm_failed") ?: return@launch
+            if (mode !in busyModes) return@launch
+            confirmed.failSessionStep(id, "session_confirm_failed") ?: return@launch
 
             val connected = withContext(Dispatchers.IO) { apiClient.connect(s.serverUrl, token, id) }
-            if (epoch != sessionEpoch.get()) return@launch
-            connected.failSessionStep("session_connect_failed") ?: return@launch
+            if (mode !in busyModes) return@launch
+            connected.failSessionStep(id, "session_connect_failed") ?: return@launch
 
             val activated = withContext(Dispatchers.IO) { apiClient.activate(s.serverUrl, token, id) }
-            if (epoch != sessionEpoch.get()) return@launch
-            activated.failSessionStep("session_activate_failed") ?: return@launch
+            if (mode !in busyModes) return@launch
+            activated.failSessionStep(id, "session_activate_failed") ?: return@launch
 
             // Connect the signaling socket BEFORE starting the peer, so the first
             // offer the peer emits is queued onto a live socket instead of being
             // dropped while socket == null (the 1s reoffer loop recovers the drop,
             // but connecting first removes the gap entirely).
-            signalingClient.connect(
+            val signaling = SignalingClient()
+            val handle = SessionPeer(id, mode, signaling)
+            activePeers[id] = handle
+            signaling.connect(
                 buildSignalUrl(s.serverUrl, id),
                 token,
-                onMessage = { peerHandleSignal?.invoke(it) },
-                onClose = { _, _ -> if (_state.value.activeSession != null) endSession("connection_lost") },
-                onFailure = { if (_state.value.activeSession != null) endSession("connection_lost") },
+                onMessage = { handle.handleSignal?.invoke(it) },
+                onClose = { _, _ -> if (activePeers.containsKey(id)) endSession("connection_lost", id) },
+                onFailure = { if (activePeers.containsKey(id)) endSession("connection_lost", id) },
             )
-            if (epoch != sessionEpoch.get()) return@launch
+            if (mode !in busyModes) {
+                endSession("system_stopped", id)
+                return@launch
+            }
 
             var startFailed = false
             val onError: (String) -> Unit = { message ->
                 startFailed = true
                 _state.value = _state.value.copy(sessionError = message)
-                endSession("peer_error")
+                endSession("peer_error", id)
             }
             try {
-                startPeer(onError)
+                startPeer(id, onError, signaling)
             } catch (e: Exception) {
                 _state.value = _state.value.copy(sessionError = e.message ?: "Не удалось запустить захват")
-                endSession("peer_error")
+                endSession("peer_error", id)
                 return@launch
             }
             if (startFailed) return@launch
-            if (epoch != sessionEpoch.get()) return@launch
+            if (mode !in busyModes) {
+                endSession("system_stopped", id)
+                return@launch
+            }
 
             TextCaptureService.instance?.sessionActive = true
             TextCaptureService.instance?.postCaptureNotification()
@@ -603,9 +699,9 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    private fun failSession(reason: String, message: String) {
+    private fun failSession(sessionId: String, reason: String, message: String) {
         _state.value = _state.value.copy(sessionError = message)
-        endSession(reason)
+        endSession(reason, sessionId)
     }
 
     /**
@@ -613,7 +709,7 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
      * failure side effect (session error for transient failures, re-pair for [ApiResult.AuthError])
      * and returns null so the caller bails out.
      */
-    private fun <T> ApiResult<T>.failSessionStep(reason: String): T? = when (this) {
+    private fun <T> ApiResult<T>.failSessionStep(sessionId: String, reason: String): T? = when (this) {
         is ApiResult.Success -> value
         is ApiResult.AuthError -> {
             endSession("revoked")
@@ -621,11 +717,11 @@ class CompanionViewModel(application: Application) : AndroidViewModel(applicatio
             null
         }
         is ApiResult.NetworkError -> {
-            failSession(reason, "Нет соединения с сервером")
+            failSession(sessionId, reason, "Нет соединения с сервером")
             null
         }
         is ApiResult.HttpError -> {
-            failSession(reason, "Ошибка сервера (HTTP $code)")
+            failSession(sessionId, reason, "Ошибка сервера (HTTP $code)")
             null
         }
     }

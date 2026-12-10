@@ -26,6 +26,7 @@ class AudioPeer(
     private val factory: PeerConnectionFactory,
     private val sendSignal: (String) -> Unit,
     private val onStopped: (String) -> Unit,
+    private val turnHost: String? = null,
 ) {
     private var source: AudioSource? = null
     private var track: AudioTrack? = null
@@ -75,7 +76,7 @@ class AudioPeer(
             source = src
             track = trk
 
-            val peer = factory.createPeerConnection(peerConnectionConfig(), observer)
+            val peer = factory.createPeerConnection(peerConnectionConfig(turnHost), observer)
                 ?: throw IllegalStateException("createPeerConnection returned null")
             pc = peer
             peer.addTrack(trk, listOf(STREAM_ID))

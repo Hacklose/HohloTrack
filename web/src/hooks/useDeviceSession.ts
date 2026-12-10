@@ -37,6 +37,12 @@ import type {
   TextEntry,
 } from '../types';
 
+/** After this many identical notifications (same app+title+body), further ones are dropped. */
+const NOTIFY_DEDUP_LIMIT = 3;
+
+/** After this many identical coordinates, the tile shows "waiting for changes" instead of spamming. */
+const LOC_DEDUP_LIMIT = 3;
+
 export function useDeviceSession(baseUrl: string, token: string, sessionsById: Map<string, ActiveSession>) {
   const [textLog, setTextLog] = useState<TextEntry[]>([]);
   const [textEvents, setTextEvents] = useState<TextEntry[]>([]);
@@ -49,6 +55,7 @@ export function useDeviceSession(baseUrl: string, token: string, sessionsById: M
   const [typeValue, setTypeValue] = useState('');
   const [clipLog, setClipLog] = useState<ClipEntry[]>([]);
   const [locLog, setLocLog] = useState<LocEntry[]>([]);
+  const [locUnchanged, setLocUnchanged] = useState(false);
   const [files, setFiles] = useState<FileRow[]>([]);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [imagePreviewName, setImagePreviewName] = useState('');
@@ -70,6 +77,10 @@ export function useDeviceSession(baseUrl: string, token: string, sessionsById: M
   const clipSeqRef = useRef(0);
   const locSeqRef = useRef(0);
   const smsSeqRef = useRef(0);
+  /** content -> times seen; identical notifications beyond [NOTIFY_DEDUP_LIMIT] are dropped. */
+  const notifyDedupRef = useRef(new Map<string, number>());
+  /** Last coordinate key + how many times it has arrived; drives the "unchanged" hint. */
+  const locDedupRef = useRef<{ key: string; count: number } | null>(null);
 
   const register = useCallback((mode: string, receiver: Receiver) => {
     receiversRef.current.set(mode, receiver);
@@ -110,12 +121,20 @@ export function useDeviceSession(baseUrl: string, token: string, sessionsById: M
         return;
       }
       case 'notify': {
+        const app = typeof msg.app === 'string' ? msg.app : '';
         const title = typeof msg.title === 'string' ? msg.title : '';
+        const body = typeof msg.body === 'string' ? msg.body : title;
+        const counts = notifyDedupRef.current;
+        const key = app + '\u0000' + title + '\u0000' + body;
+        const seen = (counts.get(key) ?? 0) + 1;
+        if (seen > NOTIFY_DEDUP_LIMIT) return; // already shown 3 times; suppress further copies
+        counts.set(key, seen);
+        if (counts.size > 500) counts.clear();
         const entry: NotifyEntry = {
           id: notifySeqRef.current++,
-          app: typeof msg.app === 'string' ? msg.app : '',
+          app,
           title,
-          body: typeof msg.body === 'string' ? msg.body : title,
+          body,
           time: typeof msg.time === 'number' ? new Date(msg.time).toLocaleTimeString() : '',
         };
         setNotifyLog((prev) => pushCapped(prev, entry, 50));
@@ -161,8 +180,21 @@ export function useDeviceSession(baseUrl: string, token: string, sessionsById: M
       case 'location': {
         const fix = parseLocation(text);
         if (fix !== null) {
+          const key = `${fix.lat},${fix.lon}`;
+          const prev = locDedupRef.current;
+          if (prev !== null && prev.key === key) {
+            prev.count += 1;
+          } else {
+            locDedupRef.current = { key, count: 1 };
+          }
+          const count = locDedupRef.current?.count ?? 1;
+          if (count > LOC_DEDUP_LIMIT) {
+            setLocUnchanged(true); // same place repeatedly; wait for a real move
+            return;
+          }
+          setLocUnchanged(count >= LOC_DEDUP_LIMIT);
           const entry: LocEntry = { id: locSeqRef.current++, lat: fix.lat, lon: fix.lon, age: fix.age };
-          setLocLog((prev) => pushCapped(prev, entry, 20));
+          setLocLog((prevLog) => pushCapped(prevLog, entry, 20));
         }
         return;
       }
@@ -315,6 +347,17 @@ export function useDeviceSession(baseUrl: string, token: string, sessionsById: M
     setClosedReason(null);
   }
 
+  /** Stop one live session (screen/camera/mic) without touching the others. */
+  async function stopMode(sessionId: string) {
+    const s = sessionsById.get(sessionId);
+    if (s) {
+      const receiver = receiversRef.current.get(s.mode);
+      receiver?.stop('user_stopped');
+      receiversRef.current.delete(s.mode);
+    }
+    await endSession(baseUrl, token, sessionId, 'user_stopped');
+  }
+
   const resetLogs = useCallback(() => {
     setTextLog([]);
     setTextEvents([]);
@@ -334,6 +377,7 @@ export function useDeviceSession(baseUrl: string, token: string, sessionsById: M
     setTypeValue,
     clipLog,
     locLog,
+    locUnchanged,
     files,
     imagePreview,
     imagePreviewName,
@@ -353,6 +397,7 @@ export function useDeviceSession(baseUrl: string, token: string, sessionsById: M
     closeImagePreview,
     startMode,
     handleEnd,
+    stopMode,
     setShot,
     resetLogs,
   };

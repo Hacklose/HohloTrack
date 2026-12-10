@@ -22,12 +22,22 @@ fun parseNotification(title: String?, body: String?): Pair<String, String> =
 /** Mirrors posted notifications onto the pairing channel (control mode). */
 class NotificationReadService : NotificationListenerService() {
 
+    /** content -> times sent; identical notifications beyond the limit are not re-sent. */
+    private val sentCounts = HashMap<String, Int>()
+
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         val extras = sbn.notification.extras
         val (title, body) = parseNotification(
             extras.getCharSequence(Notification.EXTRA_TITLE)?.toString(),
             extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
         )
+        // Dedupe at the source so a re-firing notification stops being transmitted
+        // (and stops waking the radio) after the same app+title+body was sent 3 times.
+        if (sentCounts.size > NOTIFY_CACHE_LIMIT) sentCounts.clear()
+        val key = "${sbn.packageName}\u0000$title\u0000$body"
+        val count = (sentCounts[key] ?: 0) + 1
+        if (count > NOTIFY_REPEAT_LIMIT) return
+        sentCounts[key] = count
         channelSend(notifyJson(sbn.packageName, title, body, sbn.postTime))
     }
 
@@ -36,5 +46,11 @@ class NotificationReadService : NotificationListenerService() {
     companion object {
         /** Wiring to the pairing channel (set by the app when the channel opens). */
         var channelSend: (String) -> Unit = {}
+
+        /** Send the same notification at most this many times, then suppress copies. */
+        private const val NOTIFY_REPEAT_LIMIT = 3
+
+        /** Bound the dedup cache so a long-lived service never grows without limit. */
+        private const val NOTIFY_CACHE_LIMIT = 200
     }
 }
